@@ -35,6 +35,7 @@ Each app checks GitHub for a new version a few seconds after it starts, and asks
 - **Join** buttons for Teams, Zoom, Webex, Google Meet, and other online-meeting links.
 - **Search** across subject, location, organizer, and body preview.
 - **Right-click an event** to join it, copy the meeting link, open it in Outlook on the web, or email the organizer.
+- **Dock as a sidebar** on the left or right edge of the screen, always visible (other windows make room, like the taskbar) or auto-hide (rest the mouse on the edge to show it). Drag its inner edge to resize. Use the sidebar button in the header, the **...** menu, or the tray menu.
 - Follows the Windows light or dark theme. Options to start with Windows (quietly, in the background) and to switch accounts.
 - Closing its taskbar window, or **Exit** from the tray menu, quits the app.
 

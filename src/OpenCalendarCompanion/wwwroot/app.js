@@ -29,6 +29,10 @@ if (host) {
       refresh(true);
     } else if (m.type === "shown") {
       onShown();
+    } else if (m.type === "dock") {
+      state.dock = { side: m.side, autoHide: m.autoHide };
+      $("dock").setAttribute("aria-pressed", String(!!m.side));
+      $("dock").title = m.side ? "Undock" : "Dock as sidebar";
     }
   });
 }
@@ -117,6 +121,7 @@ const state = {
   query: "",
   search: null,         // { events, loadedAt }
   lastShown: Date.now(),
+  dock: { side: "", autoHide: false }, // sidebar mode, set by the host
 };
 
 function parseEvent(e) {
@@ -490,6 +495,8 @@ $("today").onclick = () => { $("search").value = ""; state.query = ""; select(ne
 $("prevWeek").onclick = () => select(addDays(state.selected, -7));
 $("nextWeek").onclick = () => select(addDays(state.selected, 7));
 $("newEvent").onclick = () => send({ type: "newEvent" });
+const setDock = (side, autoHide = state.dock.autoHide) => send({ type: "dock", side, autoHide });
+$("dock").onclick = () => setDock(state.dock.side ? "" : "right");
 $("dateHeading").onclick = () => {
   const el = $("monthPicker"), open = el.hidden;
   if (open) { pickerMonth = new Date(state.selected.getFullYear(), state.selected.getMonth(), 1); renderPicker(); }
@@ -506,6 +513,11 @@ $("more").onclick = (e) => {
   showMenu(r.right - 220, r.bottom + 4, [
     ["Refresh", () => refresh(true)],
     ["Open Outlook on the web", () => send({ type: "open", url: "https://outlook.office.com/calendar/" })],
+    "-",
+    [(state.dock.side === "left" ? "✓ " : "") + "Dock left", () => setDock("left")],
+    [(state.dock.side === "right" ? "✓ " : "") + "Dock right", () => setDock("right")],
+    [(state.dock.autoHide ? "✓ " : "") + "Auto-hide", () => setDock(state.dock.side || "right", !state.dock.autoHide)],
+    state.dock.side && ["Undock", () => setDock("")],
     "-",
     ["About Open Calendar Companion", () => send({ type: "open", url: "https://github.com/shanselman/opencalendarcompanion" })],
   ]);
