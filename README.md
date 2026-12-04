@@ -37,6 +37,7 @@ Each app checks GitHub for a new version a few seconds after it starts, and asks
 - **Search** across subject, location, organizer, and body preview.
 - **Hover over an event** to see its full subject, time, location, and organizer.
 - **Right-click an event** to join it, copy the meeting link, open it in Outlook or Teams, or email the organizer.
+- **Dock as a sidebar** on the left or right edge, always visible or auto-hidden. Drag the inner edge to resize.
 - Follows the Windows light or dark theme. Options to start with Windows (quietly, in the background) and to switch accounts.
 - Closing its taskbar window, or **Exit** from the tray menu, quits the app.
 

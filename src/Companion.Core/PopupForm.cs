@@ -10,7 +10,7 @@ namespace Companion;
 // The borderless popup, like the original companion apps. It lives on the taskbar:
 // "hidden" means minimized, so its taskbar button (pinnable) is always there. Clicking the
 // button restores it right above the button; clicking it again or clicking away minimizes it.
-public sealed class PopupForm : Form
+public sealed partial class PopupForm : Form
 {
     const int HotkeyId = 1;
     const int WM_SYSCOMMAND = 0x0112, SC_MINIMIZE = 0xF020, SC_RESTORE = 0xF120;
@@ -65,7 +65,7 @@ public sealed class PopupForm : Form
         get { var cp = base.CreateParams; cp.Style |= 0x00020000 | 0x00080000; return cp; }
     }
 
-    public bool IsOpen => Visible && WindowState != FormWindowState.Minimized;
+    public bool IsOpen => Visible && WindowState != FormWindowState.Minimized && !collapsed && (!Docked || ActiveForm == this);
 
     public async Task InitAsync(CoreWebView2Environment env)
     {
@@ -83,6 +83,7 @@ public sealed class PopupForm : Form
         cw.Settings.IsZoomControlEnabled = false;
         cw.WebMessageReceived += OnMessage;
         cw.NewWindowRequested += (_, e) => { e.Handled = true; OpenUrl(e.Uri); };
+        cw.NavigationCompleted += (_, _) => Post(new { type = "dock", side = dock, autoHide });
         cw.Navigate($"https://{app.VirtualHost}/index.html");
         WindowState = FormWindowState.Minimized;
         Opacity = 1;
@@ -90,6 +91,7 @@ public sealed class PopupForm : Form
         var corner = 2; // DWMWCP_ROUND
         DwmSetWindowAttribute(Handle, 33, ref corner, sizeof(int));
         RegisterHotKey(Handle, HotkeyId, 0x0001 | 0x0002 | 0x4000, (uint)app.Hotkey); // Ctrl+Alt+key, no repeat
+        LoadDock();
     }
 
     static CoreWebView2WebResourceResponse ServeEmbedded(CoreWebView2Environment env, AppInfo app, string url)
@@ -126,6 +128,15 @@ public sealed class PopupForm : Form
     // If it's on the taskbar, the popup opens right next to it; otherwise it goes in the corner.
     public void ShowPopup(Point? anchor = null)
     {
+        if (Docked)
+        {
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            SetCollapsed(false);
+            Activate();
+            view.Focus();
+            Post(new { type = "shown" });
+            return;
+        }
         var screen = Screen.FromPoint(screenPreference.Select(anchor, Cursor.Position));
         screenPreference.Remember(screen.Bounds.Location);
         var wa = screen.WorkingArea;
@@ -161,6 +172,7 @@ public sealed class PopupForm : Form
 
     public void HidePopup()
     {
+        if (Docked) { if (autoHide) SetCollapsed(true); return; }
         if (!IsOpen) return;
         WindowState = FormWindowState.Minimized;
         lastHidden = DateTime.UtcNow;
@@ -178,7 +190,7 @@ public sealed class PopupForm : Form
     {
         base.OnResize(e);
         // Restored by something other than WM_SYSCOMMAND (e.g. Alt+Tab): put it in the right place.
-        if (!restoring && lastState == FormWindowState.Minimized && WindowState == FormWindowState.Normal)
+        if (!restoring && !Docked && lastState == FormWindowState.Minimized && WindowState == FormWindowState.Normal)
             BeginInvoke(() => ShowPopup());
         lastState = WindowState;
     }
@@ -208,6 +220,7 @@ public sealed class PopupForm : Form
                 break;
             case "mail": OpenUrl(MailtoUrl(Str(m, "to"), Str(m, "subject"))); break;
             case "hide": HidePopup(); break;
+            case "dock": SetDock(Str(m, "side"), m.TryGetProperty("autoHide", out var a) && a.GetBoolean()); break;
             case "keepOpen": SetKeepOpen(m.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True); break;
             case "drag": BeginDrag(); break;
             default:
@@ -244,6 +257,7 @@ public sealed class PopupForm : Form
 
     protected override void WndProc(ref Message m)
     {
+        if (DockWndProc(ref m)) return;
         if (m.Msg == 0x0312 && m.WParam == HotkeyId) { if (IsOpen) HidePopup(); else ShowPopup(); return; } // WM_HOTKEY
         if (m.Msg == WM_SYSCOMMAND)
         {

@@ -89,6 +89,7 @@ function calendar(storage = new Map(), saveError = null) {
   };
   return {
     get, choose, messages, errors, storage,
+    receive: (data) => onMessage({ data }),
     read: (expression) => runInContext(expression, context),
     reply: async (events, request = messages.filter((m) => m.type === "load").at(-1)) => {
       onMessage({ data: { type: "data", id: request.id, events, categories: {} } });
@@ -192,6 +193,22 @@ test("Keep open is remembered and tells the window on startup", () => {
   assert.equal(app.messages.at(-1).on, true);
   const restarted = calendar(app.storage);
   assert.ok(restarted.messages.some((m) => m.type === "keepOpen" && m.on === true));
+});
+
+test("sidebar button and menu follow the host dock state", () => {
+  const app = calendar();
+  app.get("dock").click();
+  assert.equal(app.messages.at(-1).type, "dock");
+  assert.equal(app.messages.at(-1).side, "right");
+  assert.equal(app.messages.at(-1).autoHide, false);
+
+  app.receive({ type: "dock", side: "left", autoHide: true });
+  assert.equal(app.get("dock").attributes["aria-pressed"], "true");
+  assert.equal(app.get("dock").attributes["aria-label"], "Undock");
+  app.choose("more", "Undock");
+  assert.equal(app.messages.at(-1).type, "dock");
+  assert.equal(app.messages.at(-1).side, "");
+  assert.equal(app.messages.at(-1).autoHide, true);
 });
 
 test("Teams is offered only when installed, and a saved Teams choice falls back to the web", () => {

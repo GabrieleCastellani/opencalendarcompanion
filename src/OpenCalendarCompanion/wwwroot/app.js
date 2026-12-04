@@ -29,6 +29,12 @@ if (host) {
       refresh(true);
     } else if (m.type === "shown") {
       onShown();
+    } else if (m.type === "dock") {
+      state.dock = { side: m.side || "", autoHide: m.autoHide === true };
+      $("dock").setAttribute("aria-pressed", String(!!state.dock.side));
+      const label = state.dock.side ? "Undock" : "Dock as sidebar";
+      $("dock").title = label;
+      $("dock").setAttribute("aria-label", label);
     } else if (m.type === "teamsAvailable") {
       state.teamsAvailable = m.available === true;
     }
@@ -134,6 +140,7 @@ const state = {
   query: "",
   search: null,         // { events, loadedAt }
   lastShown: Date.now(),
+  dock: { side: "", autoHide: false }, // sidebar mode, set by the host
 };
 
 function parseEvent(e) {
@@ -669,6 +676,8 @@ $("today").onclick = () => { $("search").value = ""; state.query = ""; select(ne
 $("prevWeek").onclick = () => select(addDays(state.selected, -7));
 $("nextWeek").onclick = () => select(addDays(state.selected, 7));
 $("newEvent").onclick = () => send({ type: "newEvent", opener: eventOpener() });
+const setDock = (side, autoHide = state.dock.autoHide) => send({ type: "dock", side, autoHide });
+$("dock").onclick = () => setDock(state.dock.side ? "" : "right");
 // With Keep open on, drag the header (not its buttons) to move the window.
 $("top").addEventListener("mousedown", (e) => {
   if (state.keepOpen && e.button === 0 && !e.target.closest("button")) send({ type: "drag" });
@@ -689,6 +698,12 @@ $("more").onclick = (e) => {
   showMenu(r.right - 220, r.bottom + 4, [
     ["Refresh", () => refresh(true)],
     ["Open Outlook on the web", () => send({ type: "open", url: "https://outlook.office.com/calendar/" })],
+    "-",
+    ["Dock left", () => setDock("left"), { role: "menuitemradio", "aria-checked": String(state.dock.side === "left") }],
+    ["Dock right", () => setDock("right"), { role: "menuitemradio", "aria-checked": String(state.dock.side === "right") }],
+    ["Auto-hide", () => setDock(state.dock.side || "right", !state.dock.autoHide),
+      { role: "menuitemcheckbox", "aria-checked": String(state.dock.autoHide) }],
+    state.dock.side && ["Undock", () => setDock("")],
     "-",
     ["Keep open", toggleKeepOpen, { role: "menuitemcheckbox", "aria-checked": String(state.keepOpen) }],
     ["Show all-day events", toggleAllDay, { role: "menuitemcheckbox", "aria-checked": String(state.showAllDay) }],
