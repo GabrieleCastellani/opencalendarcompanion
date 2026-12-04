@@ -56,7 +56,7 @@ sealed class TrayContext : ApplicationContext
         tray = new NotifyIcon { Icon = AppIcon.Get(), Text = app.Name, ContextMenuStrip = menu, Visible = true };
         tray.MouseClick += (_, e) => { if (e.Button == MouseButtons.Left) popup?.Toggle(); };
         var sync = SynchronizationContext.Current!;
-        ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => sync.Post(_ => popup?.ShowPopup(Cursor.Position), null), null, -1, false);
+        ThreadPool.RegisterWaitForSingleObject(showSignal, (_, _) => sync.Post(_ => popup?.ShowPopupFromLauncher(), null), null, -1, false);
         ThreadPool.RegisterWaitForSingleObject(exitSignal, (_, _) => sync.Post(_ => ExitThread(), null), null, -1, true);
         _ = StartAsync(showAt);
         _ = Updater.CheckAsync(app, interactive: false);

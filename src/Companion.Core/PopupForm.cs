@@ -18,6 +18,7 @@ public sealed class PopupForm : Form
 
     readonly WebView2 view = new() { Dock = DockStyle.Fill, DefaultBackgroundColor = Color.FromArgb(0x1F, 0x1F, 0x1F) };
     readonly AppInfo app;
+    readonly PopupScreenPreference screenPreference = new();
     DateTime lastHidden;
     bool restoring;
 
@@ -89,16 +90,24 @@ public sealed class PopupForm : Form
         if (IsOpen) { HidePopup(); return; }
         // Clicking the tray icon deactivates (minimizes) us first; don't immediately re-show.
         if ((DateTime.UtcNow - lastHidden).TotalMilliseconds < 300) return;
-        ShowPopup(Cursor.Position);
+        ShowPopup(screenPreference.LauncherAnchor(Cursor.Position));
     }
 
     Point? lastAnchor;
+
+    public void ShowPopupFromLauncher()
+    {
+        var cursor = Cursor.Position;
+        var onTaskbar = !Screen.FromPoint(cursor).WorkingArea.Contains(cursor);
+        ShowPopup(screenPreference.LauncherAnchor(cursor, onTaskbar));
+    }
 
     // anchor: where the user clicked (taskbar button, tray icon, or the pinned icon that launched us).
     // If it's on the taskbar, the popup opens right next to it; otherwise it goes in the corner.
     public void ShowPopup(Point? anchor = null)
     {
-        var screen = Screen.FromPoint(anchor ?? lastAnchor ?? Cursor.Position);
+        var screen = Screen.FromPoint(screenPreference.Select(anchor, Cursor.Position));
+        screenPreference.Remember(screen.Bounds.Location);
         var wa = screen.WorkingArea;
         var scale = DeviceDpi / 96.0;
         var margin = (int)(12 * scale);
@@ -236,4 +245,14 @@ public sealed class PopupForm : Form
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+}
+
+internal sealed class PopupScreenPreference
+{
+    Point? lastScreenPoint;
+
+    internal Point? LauncherAnchor(Point cursor, bool onTaskbar = false) =>
+        onTaskbar || lastScreenPoint is null ? cursor : null;
+    internal Point Select(Point? anchor, Point cursor) => anchor ?? lastScreenPoint ?? cursor;
+    internal void Remember(Point screenPoint) => lastScreenPoint = screenPoint;
 }
