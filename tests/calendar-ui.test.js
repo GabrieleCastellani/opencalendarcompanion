@@ -41,7 +41,7 @@ class Element {
   }
 }
 
-function calendar(storage = new Map()) {
+function calendar(storage = new Map(), saveError = null) {
   const elements = new Map([...html.matchAll(/id="([^"]+)"/g)].map((m) => [m[1], new Element()]));
   const messages = [], errors = [], timers = new Map();
   let onMessage, timerId = 0;
@@ -60,7 +60,10 @@ function calendar(storage = new Map()) {
     location: { search: "" },
     localStorage: {
       getItem: (key) => storage.get(key) ?? null,
-      setItem: (key, value) => storage.set(key, value),
+      setItem: (key, value) => {
+        if (saveError) throw saveError;
+        storage.set(key, value);
+      },
     },
     Date: class extends Date {
       constructor(...args) { super(...(args.length ? args : [now])); }
@@ -167,6 +170,18 @@ test("all-day-only calendars update busy dots and Agenda empty state, then resto
   assert.match(app.get("scroller").textContent, /Long shift/);
   assert.doesNotMatch(app.get("scroller").textContent, /Holiday|Conference/);
   assert.equal(countClass(app.get("days"), "busy"), 3);
+});
+
+test("a failed preference save reports the error and leaves visibility unchanged", async () => {
+  const app = calendar(new Map(), new DOMException("Storage unavailable", "QuotaExceededError"));
+  await app.reply(events);
+  app.choose("more", "Show all-day events");
+  assert.equal(app.read("state.showAllDay"), true);
+  assert.equal(app.get("allDay").textContent, "HolidayConferenceLong shift");
+  assert.equal(app.storage.has("showAllDay"), false);
+  assert.equal(app.get("toast").hidden, false);
+  assert.equal(app.get("toast").textContent, "Couldn't save all-day event visibility.");
+  assert.equal(app.errors.length, 1);
 });
 
 test("search honors toggles while loading and uses the complete cached results when shown again", async () => {

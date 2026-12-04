@@ -609,8 +609,14 @@ function setOpenInClassic(classic) {
 }
 
 function toggleAllDay() {
-  state.showAllDay = !state.showAllDay;
-  localStorage.setItem("showAllDay", String(state.showAllDay));
+  const show = !state.showAllDay;
+  try {
+    localStorage.setItem("showAllDay", String(show));
+    state.showAllDay = show;
+  } catch (err) {
+    console.error(err);
+    toast("Couldn't save all-day event visibility.");
+  }
   render();
 }
 
