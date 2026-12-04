@@ -9,11 +9,11 @@ let nextId = 1;
 function send(msg) { if (host) host.postMessage(msg); }
 
 // Asks the app for data: search, org, recent or photo. Resolves with the reply's data.
-function request(type, payload) {
+function request(type, payload, onProgress) {
   if (demo) return Promise.resolve(demoReply(type, payload || {}));
   const id = nextId++;
   return new Promise((resolve, reject) => {
-    pending.set(id, { resolve, reject });
+    pending.set(id, { resolve, reject, onProgress });
     send({ type, id, ...payload });
   });
 }
@@ -21,7 +21,9 @@ function request(type, payload) {
 if (host) {
   host.addEventListener("message", (e) => {
     const m = e.data;
-    if (m.type === "data" || m.type === "error") {
+    if (m.type === "orgProgress") {
+      pending.get(m.id)?.onProgress?.(m.progress);
+    } else if (m.type === "data" || m.type === "error") {
       const p = pending.get(m.id);
       if (!p) return;
       pending.delete(m.id);
@@ -54,6 +56,7 @@ const ICONS = {
   chat: '<path d="M10 2a8 8 0 1 1-3.61 15.14l-.12-.07-3.65.92a.5.5 0 0 1-.62-.45v-.08l.01-.08.92-3.64-.06-.11A7.95 7.95 0 0 1 2.05 10.5L2 10a8 8 0 0 1 8-8Zm0 1a7 7 0 0 0-6.1 10.42.5.5 0 0 1 .06.28l-.02.1-.75 3.01 3.02-.75a.5.5 0 0 1 .19-.01l.1.03.09.04A7 7 0 1 0 10 3Z"/>',
   call: '<path d="m6.99 2.07.9-.27a2 2 0 0 1 2.38 1.08l.71 1.58a2 2 0 0 1-.46 2.28l-1.32 1.23a.5.5 0 0 0-.15.31c-.04.35.2 1.03.74 1.98.4.68.76 1.16 1.08 1.44.22.2.34.24.4.22l1.75-.53a2 2 0 0 1 2.21.73l1.01 1.4a2 2 0 0 1-.24 2.63l-.7.66a3 3 0 0 1-2.9.68c-2.07-.64-3.98-2.53-5.72-5.55C3.14 8.94 2.5 6.34 3.03 4.2a3 3 0 0 1 1.91-2.13Z"/>',
   mail: '<path d="M15.5 4A2.5 2.5 0 0 1 18 6.5v8a2.5 2.5 0 0 1-2.5 2.5h-11A2.5 2.5 0 0 1 2 14.5v-8A2.5 2.5 0 0 1 4.5 4h11ZM17 7.96l-6.75 3.97a.5.5 0 0 1-.42.04l-.08-.04L3 7.96v6.54c0 .83.67 1.5 1.5 1.5h11c.83 0 1.5-.67 1.5-1.5V7.96ZM15.5 5h-11C3.67 5 3 5.67 3 6.5v.3l7 4.12 7-4.12v-.3c0-.83-.67-1.5-1.5-1.5Z"/>',
+  copy: '<path d="M6 3.5A1.5 1.5 0 0 1 7.5 2h9A1.5 1.5 0 0 1 18 3.5v10a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 6 13.5v-10Zm1.5-.5a.5.5 0 0 0-.5.5v10c0 .28.22.5.5.5h9a.5.5 0 0 0 .5-.5v-10a.5.5 0 0 0-.5-.5h-9ZM4 5H3.5A1.5 1.5 0 0 0 2 6.5v10A1.5 1.5 0 0 0 3.5 18h9a1.5 1.5 0 0 0 1.5-1.5V16h-1v.5a.5.5 0 0 1-.5.5h-9a.5.5 0 0 1-.5-.5v-10a.5.5 0 0 1 .5-.5H4V5Z"/>',
   meet: '<path d="M14.5 3A2.5 2.5 0 0 1 17 5.5v9a2.5 2.5 0 0 1-2.5 2.5h-9A2.5 2.5 0 0 1 3 14.5v-9A2.5 2.5 0 0 1 5.5 3h9ZM16 7H4v7.5c0 .83.67 1.5 1.5 1.5h9c.83 0 1.5-.67 1.5-1.5V7Zm-6 1.5c.28 0 .5.22.5.5v1.5H12a.5.5 0 0 1 0 1h-1.5V13a.5.5 0 0 1-1 0v-1.5H8a.5.5 0 0 1 0-1h1.5V9c0-.28.22-.5.5-.5Z"/>',
   star: '<path d="M9.1 2.9a1 1 0 0 1 1.8 0l1.93 3.91 4.31.63a1 1 0 0 1 .56 1.7l-3.12 3.05.73 4.3a1 1 0 0 1-1.45 1.05L10 15.51l-3.86 2.03a1 1 0 0 1-1.45-1.05l.74-4.3L2.3 9.14a1 1 0 0 1 .56-1.7l4.31-.63L9.1 2.9Z"/>',
 };
@@ -95,19 +98,94 @@ const state = {
   stack: [],          // people opened from a list; the last one is shown
   lastShown: Date.now(),
 };
+const navigation = new Map();
+let nextNavigationId = 0;
+function saveNavigation(replace = false) {
+  const id = ++nextNavigationId;
+  navigation.set(id, { tab: state.tab, query: state.query, stack: [...state.stack] });
+  history[replace ? "replaceState" : "pushState"]({ peopleNav: id }, "", location.href);
+}
+window.addEventListener("popstate", (e) => {
+  const previous = navigation.get(e.state?.peopleNav);
+  state.tab = previous?.tab || state.tab;
+  state.query = previous?.query || "";
+  state.stack = previous ? [...previous.stack] : [];
+  $("search").value = state.query;
+  localStorage.setItem("tab", state.tab);
+  if (!previous) saveNavigation(true);
+  render();
+});
 let cache = {};       // promises keyed by what they load
 const photos = new Map();
+const orgCache = new Map();
+const prefetchQueue = [];
+const queuedPrefetch = new Set();
+let activePrefetch = 0;
+let hoverPrefetchTimer;
+const ORG_TTL = 5 * 60000;
 
 function cached(key, load) {
   if (!cache[key]) cache[key] = load().catch((err) => { delete cache[key]; throw err; });
   return cache[key];
 }
 const keyOf = (p) => p.id || p.upn || p.email;
-const me = () => cached("org:me", () => request("org", { key: "me" }));
-const org = (p) => keyOf(p) === "me" ? me() : cached("org:" + keyOf(p).toLowerCase(), () => request("org", { key: keyOf(p) }));
+const me = () => org({ id: "me" });
+function org(p, full = false, onProgress) {
+  const key = keyOf(p);
+  if (!key) return Promise.reject(new Error("This person has no directory identifier."));
+  const cacheKey = `${key.toLowerCase()}:${full ? "full" : "short"}`;
+  let entry = orgCache.get(cacheKey);
+  if (entry?.updatedAt && Date.now() - entry.updatedAt > ORG_TTL) { orgCache.delete(cacheKey); entry = null; }
+  if (!entry) {
+    entry = { view: { person: p, managers: [], peers: [], reports: [] }, listeners: new Set(), updatedAt: 0 };
+    orgCache.set(cacheKey, entry);
+    entry.promise = request("org", { key, full }, (part) => {
+      if (part.stage === "person") entry.view.person = part.person;
+      else entry.view[part.stage] = part.people;
+      for (const listener of entry.listeners) listener(entry.view);
+    }).then((view) => {
+      entry.view = view;
+      entry.updatedAt = Date.now();
+      for (const listener of entry.listeners) listener(view);
+      return view;
+    }, (err) => {
+      if (orgCache.get(cacheKey) === entry) orgCache.delete(cacheKey);
+      throw err;
+    });
+  }
+  if (onProgress) {
+    entry.listeners.add(onProgress);
+    onProgress(entry.view);
+    entry.promise.then(() => entry.listeners.delete(onProgress), () => entry.listeners.delete(onProgress));
+  }
+  return entry.promise;
+}
+
+function drainPrefetch() {
+  while (activePrefetch < 2 && prefetchQueue.length) {
+    const p = prefetchQueue.shift();
+    queuedPrefetch.delete(keyOf(p).toLowerCase());
+    activePrefetch++;
+    org(p).then(() => { activePrefetch--; drainPrefetch(); },
+      (err) => { console.warn("Org prefetch failed:", err); activePrefetch--; drainPrefetch(); });
+  }
+}
+function prefetchOrg(p) {
+  const key = keyOf(p)?.toLowerCase();
+  const entry = orgCache.get(`${key}:short`);
+  if (!key || queuedPrefetch.has(key) || (entry && (!entry.updatedAt || Date.now() - entry.updatedAt < ORG_TTL))) return;
+  if (prefetchQueue.length >= 2) return;
+  queuedPrefetch.add(key);
+  prefetchQueue.push(p);
+  drainPrefetch();
+}
 
 function refresh() {
   cache = {};
+  orgCache.clear();
+  prefetchQueue.length = 0;
+  queuedPrefetch.clear();
+  clearTimeout(hoverPrefetchTimer);
   photos.clear();
   send({ type: "reset" });
   render();
@@ -153,15 +231,24 @@ function avatar(p, size) {
 const subtitle = (p) => [p.title, p.department].filter(Boolean).join(" · ") || p.email || "";
 
 function personRow(p, opts = {}) {
-  return h("button", {
+  return h("div", {
     class: "person" + (opts.current ? " current" : ""), style: opts.depth != null ? { "--depth": opts.depth } : null,
-    title: p.email || p.name,
-    onclick: () => openPerson(p), oncontextmenu: (e) => personMenu(e, p),
-  }, avatar(p, opts.small ? "small" : ""), h("div", { class: "info" }, h("div", { class: "name" }, p.name), h("div", { class: "sub" }, subtitle(p))));
+    oncontextmenu: (e) => personMenu(e, p),
+  }, h("button", { class: "person-main", title: p.email || p.name, onclick: () => openPerson(p),
+    onpointerenter: () => { if (opts.quickActions) hoverPrefetchTimer = setTimeout(() => prefetchOrg(p), 350); },
+    onpointerleave: () => clearTimeout(hoverPrefetchTimer),
+    onfocus: () => { if (opts.quickActions) prefetchOrg(p); } },
+    avatar(p, opts.small ? "small" : ""), h("div", { class: "info" },
+      h("div", { class: "name" }, p.name), h("div", { class: "sub" }, subtitle(p)))),
+  opts.quickActions && p.email && h("div", { class: "quick-actions" },
+    h("button", { title: `Chat with ${p.name} in Teams`, "aria-label": `Chat with ${p.name} in Teams`,
+      onclick: () => chat(p) }, icon("chat")),
+    h("button", { title: `Copy ${p.name}'s email`, "aria-label": `Copy ${p.name}'s email`,
+      onclick: () => copyEmail(p) }, icon("copy"))));
 }
 
-function list(people, empty) {
-  return people.length ? people.map((p) => personRow(p)) : [h("div", { class: "empty" }, empty)];
+function list(people, empty, quickActions = false) {
+  return people.length ? people.map((p) => personRow(p, { quickActions })) : [h("div", { class: "empty" }, empty)];
 }
 
 // Shows a few people and a "Show all" link for long lists, such as big teams.
@@ -174,10 +261,11 @@ function collapsible(title, people, limit) {
   return box;
 }
 
-function orgSection(view) {
+function orgSection(view, showFullChain) {
   const depth = view.managers.length;
   return [
     depth > 0 && h("div", { class: "section" }, "Reports to"),
+    showFullChain && h("button", { class: "more-btn", onclick: showFullChain }, "Show full org chain"),
     h("div", { class: "chain" },
       view.managers.map((m, i) => personRow(m, { depth: i, small: true })),
       personRow(view.person, { depth, current: true })),
@@ -211,11 +299,12 @@ function friendly(err) {
 }
 
 function render() {
+  $("scroller").classList.toggle("profile-view", state.stack.length > 0);
   for (const b of $("tabs").children) b.setAttribute("aria-selected", String(!state.stack.length && !state.query && b.dataset.tab === state.tab));
   if (state.stack.length) return renderPerson(state.stack[state.stack.length - 1]);
   if (state.query) {
     const q = state.query;
-    return show(async () => list(await cached("search:" + q.toLowerCase(), () => request("search", { q, size: 25 })), "No people found."));
+    return show(async () => list(await cached("search:" + q.toLowerCase(), () => request("search", { q, size: 25 })), "No people found.", true));
   }
   switch (state.tab) {
     case "favorites": return show(async () => list(favorites(), "No favorites yet. Open someone and tap the star."));
@@ -223,8 +312,15 @@ function render() {
       const mine = await me();
       return list(await cached("recent", () => request("recent", { me: mine.person.email || "" })), "Nobody from your recent meetings.");
     });
-    case "org": return show(async () => orgSection(await me()));
-    default: return show(async () => list(await cached("top", () => request("search", { q: "", size: 30 })), "No people yet."));
+    case "org": return show(async () => {
+      const view = await me();
+      return orgSection(view, view.hasMoreManagers ? () => show(async () => orgSection(await org({ id: "me" }, true))) : null);
+    });
+    default: return show(async () => {
+      const people = await cached("top", () => request("search", { q: "", size: 30 }));
+      people.slice(0, 2).forEach(prefetchOrg);
+      return list(people, "No people yet.");
+    });
   }
 }
 
@@ -232,26 +328,46 @@ function renderPerson(p) {
   const back = h("button", { class: "back", onclick: goBack }, icon("back"), state.stack.length > 1 ? "Back" : "All people");
   // Show the card right away; the org chart walk can take a few seconds.
   const token = ++renderToken;
-  const head = h("div", null, card(p), facts(p));
-  const slot = h("div", { class: "empty" }, "Loading org chart…");
+  const head = h("div", { class: "profile-head" }, card(p), facts(p));
+  const slot = h("div", null);
+  let displayed = { person: p, managers: [], peers: [], reports: [] };
   showStatus("");
   $("scroller").replaceChildren(back, head, slot);
-  org(p).then((view) => {
+  const fail = (err) => {
     if (token !== renderToken) return;
-    const person = { ...p, ...Object.fromEntries(Object.entries(view.person).filter(([, v]) => v != null && v.length !== 0)) };
-    head.replaceChildren(...[card(person), facts(person)].flat().filter(Boolean));
-    slot.replaceWith(...orgSection(view).flat().filter(Boolean));
-  }, (err) => {
-    if (token === renderToken) slot.textContent = "No org chart for this person. " + err.message;
-  });
+    slot.querySelector(".org-loading")?.remove();
+    showStatus(friendly(err), () => renderPerson(p));
+  };
+  const update = (view, loading = true) => {
+    if (token !== renderToken) return;
+    displayed = view;
+    if (view.person !== p && head.dataset.loaded !== "true") {
+      const person = { ...p, ...Object.fromEntries(Object.entries(view.person).filter(([, v]) => v != null && v.length !== 0)) };
+      head.replaceChildren(...[card(person), facts(person)].flat().filter(Boolean));
+      head.dataset.loaded = "true";
+    }
+    const showFullChain = view.hasMoreManagers && !loading ? () => {
+        org(p, true, (next) => update({
+          ...next,
+          managers: next.managers.length >= displayed.managers.length ? next.managers : displayed.managers,
+          peers: displayed.peers,
+          reports: displayed.reports,
+        }, true)).then((next) => update(next, false), fail);
+      } : null;
+    slot.replaceChildren(...[...orgSection(view, showFullChain).flat(),
+      loading ? h("div", { class: "org-loading" }, "Loading org chart…") : null].filter(Boolean));
+  };
+  org(p, false, (view) => update(view)).then((view) => update(view, false), fail);
 }
 
 function card(p) {
   const fav = isFavorite(p);
   const action = (name, label, fn, on) => h("button", { class: "action" + (on ? " on" : ""), onclick: fn, title: label }, icon(name), label);
   return [
-    h("div", { class: "card" }, avatar(p, "big"), h("div", { class: "name selectable" }, p.name),
-      p.title && h("div", { class: "sub selectable" }, p.title), p.department && h("div", { class: "sub selectable" }, p.department)),
+    h("div", { class: "card" }, avatar(p, "big"),
+      h("div", { class: "card-meta" }, h("div", { class: "name selectable" }, p.name),
+        p.title && h("div", { class: "sub selectable" }, p.title),
+        p.department && h("div", { class: "sub selectable" }, p.department))),
     p.email && h("div", { class: "actions" },
       action("chat", "Chat", () => chat(p)),
       action("call", "Call", () => call(p)),
@@ -262,19 +378,23 @@ function card(p) {
 }
 
 function facts(p) {
-  const row = (k, v) => v && h("div", { class: "fact" }, h("div", { class: "k" }, k), h("div", { class: "v selectable" }, v));
-  const link = (text, fn) => h("a", { onclick: fn }, text);
-  const rows = [
-    p.email && row("Email", link(p.email, () => { send({ type: "copy", text: p.email }); toast("Email copied"); })),
-    ...(p.phones || []).map((n) => row("Phone", link(n, () => { send({ type: "copy", text: n }); toast("Number copied"); }))),
-    row("Office", p.office),
-    row("Company", p.company),
-  ].filter(Boolean);
-  return rows.length && h("div", { class: "facts" }, rows);
+  const field = (label, content) => h("div", { class: "fact" },
+    h("div", { class: "k" }, label), h("div", { class: "v" }, content));
+  const copyable = (value, label) => h("div", { class: "copy-value" },
+    h("span", { class: "contact-text selectable", title: value }, value),
+    h("button", { class: "copy-field", title: `Copy ${label}`, "aria-label": `Copy ${label}`,
+      onclick: () => copyText(value, label === "email address" ? "Email copied" : "Number copied") }, icon("copy")));
+  return h("div", { class: "facts" },
+    field("Email", p.email ? copyable(p.email, "email address") : "Not available"),
+    field("Phone", p.phones?.length ? p.phones.map((n) => copyable(n, "phone number")) : "Not available"),
+    field("Office", h("span", { class: "contact-text selectable", title: p.office || "" }, p.office || "Not available")),
+    field("Company", h("span", { class: "contact-text selectable", title: p.company || "" }, p.company || "Not available")));
 }
 
 // ---------- actions (deep links into Teams and Outlook) ----------
 const users = (p) => encodeURIComponent(p.email);
+function copyText(value, message) { send({ type: "copy", text: value }); toast(message); }
+function copyEmail(p) { copyText(p.email, "Email copied"); }
 function chat(p) { send({ type: "join", url: `https://teams.microsoft.com/l/chat/0/0?users=${users(p)}` }); }
 function call(p) { send({ type: "join", url: `https://teams.microsoft.com/l/call/0/0?users=${users(p)}` }); }
 function meet(p) { send({ type: "open", url: `https://outlook.office.com/calendar/deeplink/compose?to=${users(p)}` }); }
@@ -288,7 +408,7 @@ function personMenu(e, p) {
     p.email && ["Send email", () => send({ type: "mail", to: p.email, subject: "" })],
     p.email && ["Schedule a meeting", () => meet(p)],
     "-",
-    p.email && ["Copy email", () => { send({ type: "copy", text: p.email }); toast("Email copied"); }],
+    p.email && ["Copy email", () => copyEmail(p)],
     p.email && [isFavorite(p) ? "Remove from favorites" : "Add to favorites", () => toggleFavorite(p)],
   ]);
 }
@@ -297,18 +417,21 @@ function openPerson(p) {
   const top = state.stack[state.stack.length - 1];
   if (top && keyOf(top) === keyOf(p)) return;
   state.stack.push(p);
+  saveNavigation();
   render();
   $("scroller").scrollTop = 0;
 }
-function goBack() { state.stack.pop(); render(); }
+function goBack() { if (state.stack.length) history.back(); }
 
 // ---------- wiring ----------
 for (const b of $("tabs").children) b.onclick = () => {
+  const wasPerson = state.stack.length > 0;
   state.tab = b.dataset.tab;
   localStorage.setItem("tab", state.tab);
   state.stack = [];
   state.query = "";
   $("search").value = "";
+  saveNavigation(!wasPerson);
   render();
 };
 
@@ -325,22 +448,31 @@ $("more").onclick = (e) => {
 let searchTimer;
 $("search").addEventListener("input", (e) => {
   clearTimeout(searchTimer);
-  searchTimer = setTimeout(() => { state.query = e.target.value.trim(); state.stack = []; render(); }, 250);
+  searchTimer = setTimeout(() => {
+    const wasPerson = state.stack.length > 0;
+    state.query = e.target.value.trim();
+    state.stack = [];
+    saveNavigation(!wasPerson);
+    render();
+  }, 250);
 });
 
 document.addEventListener("click", (e) => { if (!$("menu").contains(e.target) && !e.target.closest("#more")) hideMenu(); });
 document.addEventListener("contextmenu", (e) => { if (!e.defaultPrevented && e.target.tagName !== "INPUT") e.preventDefault(); });
 document.addEventListener("keydown", (e) => {
   const inInput = e.target.tagName === "INPUT";
-  if (e.key === "Escape") {
+  if (e.altKey && e.key === "ArrowLeft" && state.stack.length) { e.preventDefault(); goBack(); }
+  else if (e.altKey && e.key === "ArrowRight") { e.preventDefault(); history.forward(); }
+  else if (e.key === "Escape") {
     if (!$("menu").hidden) hideMenu();
     else if (state.stack.length) goBack();
-    else if (state.query || (inInput && e.target.value)) { $("search").value = ""; state.query = ""; render(); }
+    else if (state.query || (inInput && e.target.value)) { $("search").value = ""; state.query = ""; saveNavigation(true); render(); }
     else send({ type: "hide" });
   } else if (!inInput && e.key === "Backspace" && state.stack.length) goBack();
   else if ((e.ctrlKey && e.key.toLowerCase() === "f") || (!inInput && e.key === "/")) { e.preventDefault(); $("search").focus(); }
 });
 
+saveNavigation(true);
 render();
 
 // ---------- demo data (used when opened outside the app, e.g. for screenshots) ----------
@@ -367,7 +499,8 @@ function demoReply(type, m) {
   if (type === "org") {
     const person = m.key === "me" ? byId.you : byId[m.key] || people.find((p) => p.email === m.key);
     const managers = [];
-    for (let id = person.manager; id; id = byId[id].manager) managers.unshift(byId[id]);
-    return { person, managers, peers: person.manager ? kids(person.manager).filter((p) => p !== person) : [], reports: kids(person.id) };
+    for (let id = person.manager; id && managers.length < (m.full ? 15 : 3); id = byId[id].manager) managers.unshift(byId[id]);
+    return { person, managers, peers: person.manager ? kids(person.manager).filter((p) => p !== person) : [],
+      reports: kids(person.id), hasMoreManagers: !m.full && managers.length === 3 && !!managers[0].manager };
   }
 }

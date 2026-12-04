@@ -13,14 +13,16 @@ public sealed record Person(
     string? Office, string? Company, IReadOnlyList<string> Phones);
 
 // Someone's place in the org: their managers (top of the org first), peers and direct reports.
-public sealed record OrgView(Person Person, IReadOnlyList<Person> Managers, IReadOnlyList<Person> Peers, IReadOnlyList<Person> Reports);
+public sealed record OrgView(Person Person, IReadOnlyList<Person> Managers, IReadOnlyList<Person> Peers, IReadOnlyList<Person> Reports, bool HasMoreManagers = false);
+public sealed record OrgProgress(string Stage, Person? Person = null, IReadOnlyList<Person>? People = null);
 
 // Reads people the same way Outlook on the web's People page does: Outlook's people search
 // (for top people and search), Microsoft Graph (for the org chart) and Outlook's photo service.
 sealed class PeopleSource(ITokenProvider tokens, HttpClient? client = null)
 {
     const string UserFields = "id,displayName,mail,userPrincipalName,jobTitle,department,officeLocation,companyName,businessPhones,mobilePhone";
-    const int MaxManagerLevels = 15;
+    internal const int InitialManagerLevels = 3;
+    internal const int MaxManagerLevels = 15;
     static readonly HttpClient SharedHttp = new();
     readonly HttpClient http = client ?? SharedHttp;
     readonly ConcurrentDictionary<string, Task<string?>> photos = new(StringComparer.OrdinalIgnoreCase);
@@ -125,21 +127,42 @@ sealed class PeopleSource(ITokenProvider tokens, HttpClient? client = null)
     }
 
     // key is a directory object id, a UPN or an email address; "me" for yourself.
-    public async Task<OrgView> OrgAsync(string key, CancellationToken ct = default)
+    public async Task<OrgView> OrgAsync(string key, int maxManagerLevels = InitialManagerLevels,
+        Action<OrgProgress>? progress = null, CancellationToken ct = default)
     {
+        if (maxManagerLevels is < 1 or > MaxManagerLevels) throw new ArgumentOutOfRangeException(nameof(maxManagerLevels));
         var person = await GetUserAsync(key, ct) ?? throw new InvalidOperationException("That person isn't in your organization's directory.");
-        var reportsTask = ListAsync($"users/{person.Id}/directReports?$select={UserFields}&$top=100", ct);
+        if (person.Id == null) throw new InvalidOperationException("This directory entry has no user ID.");
+        progress?.Invoke(new OrgProgress("person", Person: person));
+        async Task<List<Person>> LoadReportsAsync(string id, string stage)
+        {
+            var people = Sort(await ListAsync($"users/{id}/directReports?$select={UserFields}&$top=100", ct));
+            progress?.Invoke(new OrgProgress(stage, People: stage == "peers"
+                ? people.Where(p => p.Id != person.Id).ToList() : people));
+            return people;
+        }
+        var reportsTask = LoadReportsAsync(person.Id, "reports");
+        _ = reportsTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+        Task<List<Person>>? peersTask = null;
         var chain = new List<Person>();
-        for (var id = person.Id!; chain.Count < MaxManagerLevels;)
+        for (var id = person.Id; chain.Count < maxManagerLevels;)
         {
             var manager = await ManagerAsync(id, ct);
             if (manager?.Id == null || manager.Id == person.Id || chain.Any(m => m.Id == manager.Id)) break;
             chain.Insert(0, manager);
+            progress?.Invoke(new OrgProgress("managers", People: chain.ToList()));
+            if (peersTask == null)
+            {
+                peersTask = LoadReportsAsync(manager.Id, "peers");
+                _ = peersTask.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+            }
             id = manager.Id;
         }
-        var peers = chain.Count == 0 ? [] :
-            (await ListAsync($"users/{chain[^1].Id}/directReports?$select={UserFields}&$top=100", ct)).Where(p => p.Id != person.Id).ToList();
-        return new OrgView(person, chain, Sort(peers), Sort(await reportsTask));
+        var peers = peersTask == null ? [] : (await peersTask).Where(p => p.Id != person.Id).ToList();
+        // Only offer more when the chain really goes higher, not just because it hit the limit.
+        var hasMore = chain.Count == maxManagerLevels && maxManagerLevels < MaxManagerLevels &&
+            await ManagerAsync(chain[0].Id!, ct) is { Id: not null } top && top.Id != person.Id && chain.All(m => m.Id != top.Id);
+        return new OrgView(person, chain, peers, await reportsTask, hasMore);
     }
 
     static List<Person> Sort(IEnumerable<Person> people) => people.OrderBy(p => p.Name, StringComparer.CurrentCultureIgnoreCase).ToList();

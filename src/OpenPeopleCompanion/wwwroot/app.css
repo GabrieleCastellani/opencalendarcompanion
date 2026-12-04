@@ -34,7 +34,7 @@ svg { fill: currentColor; }
 .selectable { user-select: text; -webkit-user-select: text; }
 
 .top { display: flex; align-items: center; padding: 14px 12px 6px 20px; }
-.title { display: flex; align-items: center; gap: 10px; flex: 1; font-size: 15px; }
+.title { display: flex; align-items: center; gap: 10px; flex: 1; font-size: 15px; cursor: move; touch-action: none; }
 .logo { width: 22px; height: 22px; }
 .icon-btn { width: 32px; height: 32px; border-radius: 6px; display: grid; place-items: center; }
 .icon-btn:hover { background: var(--surface-hover); }
@@ -60,12 +60,17 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .scroller:hover { scrollbar-color: #555 transparent; }
 
 .section { padding: 12px 16px 4px; color: var(--text-2); font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
-.person { display: flex; align-items: center; gap: 12px; width: 100%; padding: 7px 16px; text-align: left; }
+.person { display: flex; align-items: center; width: auto; margin: 2px 12px; padding-right: 12px; text-align: left; border: 1px solid var(--border); border-radius: 6px; background: var(--surface); }
 .person:hover { background: var(--surface-hover); }
+.person-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; padding: 7px 4px 7px 16px; text-align: left; }
 .person .info { flex: 1; min-width: 0; }
 .person .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .person .sub { color: var(--text-2); font-size: 13px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .person.current { background: var(--surface); box-shadow: inset 3px 0 0 var(--brand); }
+.quick-actions { display: flex; flex: none; gap: 2px; }
+.quick-actions button { width: 30px; height: 30px; display: grid; place-items: center; border-radius: 6px; color: var(--text-2); }
+.quick-actions button:hover { background: var(--surface); color: var(--brand); }
+.quick-actions svg { width: 18px; height: 18px; }
 
 .avatar {
   flex: none; width: 36px; height: 36px; border-radius: 50%; overflow: hidden;
@@ -88,16 +93,36 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .action svg { width: 22px; height: 22px; color: var(--brand); }
 .action.on svg { color: #eaa300; }
 
-.facts { margin: 4px 16px; padding: 4px 0; border-radius: 8px; background: var(--surface); }
-.fact { display: flex; gap: 12px; padding: 6px 12px; align-items: baseline; }
-.fact .k { width: 72px; flex: none; color: var(--text-3); font-size: 12px; }
-.fact .v { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.fact a { color: var(--brand); cursor: pointer; text-decoration: none; }
-.fact a:hover { text-decoration: underline; }
+.profile-view .back { margin-top: 4px; padding-top: 4px; padding-bottom: 4px; }
+.profile-head .card { flex-direction: row; text-align: left; gap: 10px; padding: 5px 16px; }
+.profile-head .avatar.big { width: 56px; height: 56px; font-size: 20px; }
+.profile-head .card-meta { min-width: 0; }
+.profile-head .card .name { font-size: 18px; margin-top: 0; }
+.profile-head .card .sub { font-size: 12px; line-height: 1.3; }
+.profile-head .actions { padding: 2px 16px 0; }
+.profile-head .action { gap: 1px; padding: 2px 0; min-height: 44px; }
+.profile-head .action svg { width: 18px; height: 18px; }
+.profile-head .facts { margin: 0 12px; padding: 2px 4px; }
+.profile-view .section { padding-top: 4px; }
 
-.chain { position: relative; }
-.chain .person { padding-left: calc(16px + var(--depth, 0) * 10px); }
+.facts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); margin: 4px 16px; padding: 2px 4px; border-radius: 8px; background: var(--surface); }
+.fact { min-width: 0; padding: 3px 8px; }
+.fact .k { color: var(--text-3); font-size: 12px; }
+.fact .v { min-width: 0; font-size: 13px; }
+.copy-value { display: flex; align-items: center; min-width: 0; }
+.contact-text { display: block; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.copy-field { flex: none; width: 26px; height: 26px; display: grid; place-items: center; border-radius: 5px; color: var(--brand); }
+.copy-field:hover { background: var(--surface-hover); }
+.copy-field svg { width: 16px; height: 16px; }
+
+.chain { position: relative; margin: 2px 12px 0 24px; padding-left: 12px; }
+.chain::before { content: ""; position: absolute; left: 6px; top: 24px; bottom: 24px; border-left: 1px solid var(--border); }
+.chain .person { position: relative; margin: 0 0 2px; }
+.chain .person::before { content: ""; position: absolute; left: -7px; top: 50%; width: 6px; border-top: 1px solid var(--border); }
+.chain .person:hover { background: var(--surface-hover); }
+.chain .person-main { padding-left: calc(16px + var(--depth, 0) * 10px); }
 .more-btn { display: block; margin: 2px 16px; padding: 6px 0; color: var(--brand); font-weight: 600; }
+.org-loading { padding: 8px 16px; color: var(--text-2); font-size: 12px; }
 .empty { padding: 48px 24px; text-align: center; color: var(--text-2); }
 
 .status { position: absolute; inset: 40% 24px auto; text-align: center; color: var(--text-2); z-index: 8; }

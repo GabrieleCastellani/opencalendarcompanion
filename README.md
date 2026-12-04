@@ -49,6 +49,7 @@ Read-only by design. Creating or editing events opens Outlook on the web by defa
 - **Recent**: people from your meetings over the last three weeks.
 - **Favorites**: star anyone; favorites are kept on this PC.
 - **My org** and every person's card: who they report to, all the way up, their direct reports, and who they work with. Click anyone to keep exploring.
+- Org charts fill in as they load. Three manager levels load first; **Show full org chain** loads the rest. Back and Alt+Left return to the previous person.
 - **Chat**, **Call**, **Email**, and **Meet** buttons open Teams, your mail app, or Outlook on the web. There's no built-in chat; these are deep links.
 - **Right-click a person** for the same actions, plus Copy email and Add to favorites. **Ctrl+Alt+P** opens it from anywhere.
 
