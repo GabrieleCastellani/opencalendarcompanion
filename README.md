@@ -39,7 +39,7 @@ Each app checks GitHub for a new version a few seconds after it starts, and asks
 - Follows the Windows light or dark theme. Options to start with Windows (quietly, in the background) and to switch accounts.
 - Closing its taskbar window, or **Exit** from the tray menu, quits the app.
 
-Read-only by design. Creating or editing events opens Outlook on the web.
+Read-only by design. Creating or editing events opens Outlook on the web by default. The **...** menu can switch this to Outlook Classic, which opens the matching appointment directly; if Outlook Classic can't find it, the event opens on the web instead.
 
 ## People features
 

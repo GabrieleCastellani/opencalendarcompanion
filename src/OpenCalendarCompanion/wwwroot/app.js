@@ -119,6 +119,7 @@ const state = {
   view: localStorage.getItem("view") === "agenda" ? "agenda" : "day",
   weekStartsMonday,
   showWeekNumbers: weekStartsMonday && localStorage.getItem("showWeekNumbers") === "true",
+  openInClassic: localStorage.getItem("appointmentOpener") === "classic",
   range: null,          // { start, end } currently loaded
   events: [],
   categories: {},
@@ -506,7 +507,14 @@ function renderPicker() {
 
 // ---------- actions ----------
 function join(ev) { send({ type: "join", url: ev.joinUrl }); }
-function openEvent(ev) { if (ev.webLink) send({ type: "open", url: ev.webLink }); }
+function openEvent(ev) {
+  if (state.openInClassic) send({ type: "openEvent", subject: ev.subject, start: ev.start, end: ev.end, isAllDay: ev.isAllDay, webLink: ev.webLink });
+  else if (ev.webLink) send({ type: "open", url: ev.webLink });
+}
+function setOpenInClassic(classic) {
+  state.openInClassic = classic;
+  localStorage.setItem("appointmentOpener", classic ? "classic" : "web");
+}
 
 function toast(text) {
   const el = $("toast");
@@ -534,7 +542,7 @@ function eventMenu(e, ev) {
   showMenu(e.clientX, e.clientY, [
     ev.joinUrl && ["Join", () => join(ev)],
     ev.joinUrl && ["Copy meeting link", () => { send({ type: "copy", text: ev.joinUrl }); toast("Join link copied"); }],
-    ev.webLink && ["Open in Outlook", () => openEvent(ev)],
+    (ev.webLink || state.openInClassic) && ["Open in Outlook", () => openEvent(ev)],
     ev.organizerEmail && !ev.isOrganizer && ["Email organizer", () => send({ type: "mail", to: ev.organizerEmail, subject: ev.subject })],
   ]);
 }
@@ -543,7 +551,7 @@ function eventMenu(e, ev) {
 $("today").onclick = () => { $("search").value = ""; state.query = ""; select(new Date()); };
 $("prevWeek").onclick = () => select(addDays(state.selected, -7));
 $("nextWeek").onclick = () => select(addDays(state.selected, 7));
-$("newEvent").onclick = () => send({ type: "newEvent" });
+$("newEvent").onclick = () => send({ type: "newEvent", classic: state.openInClassic });
 $("dateHeading").onclick = () => {
   const el = $("monthPicker"), open = el.hidden;
   if (open) { pickerMonth = new Date(state.selected.getFullYear(), state.selected.getMonth(), 1); renderPicker(); }
@@ -568,6 +576,11 @@ $("more").onclick = (e) => {
     [state.weekStartsMonday ? "Show ISO week numbers" : "ISO week numbers require Monday",
       state.weekStartsMonday ? toggleWeekNumbers : null,
       { role: "menuitemcheckbox", "aria-checked": String(state.showWeekNumbers) }],
+    "-",
+    ["Open events in Outlook on the web", () => setOpenInClassic(false),
+      { role: "menuitemradio", "aria-checked": String(!state.openInClassic) }],
+    ["Open events in Outlook Classic", () => setOpenInClassic(true),
+      { role: "menuitemradio", "aria-checked": String(state.openInClassic) }],
     "-",
     ["About Open Calendar Companion", () => send({ type: "open", url: "https://github.com/shanselman/opencalendarcompanion" })],
   ]);

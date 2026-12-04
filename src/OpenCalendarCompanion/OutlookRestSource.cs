@@ -94,12 +94,21 @@ sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client
             IsRecurring: S("Type") is "Occurrence" or "Exception" || S("SeriesMasterId") != null,
             Category: cats is { Count: > 0 } ? (string?)cats[0] : null,
             JoinUrl: join,
-            WebLink: S("WebLink"),
+            WebLink: CalendarItemUrl(S("WebLink")),
             Preview: preview);
     }
 
     // "2026-05-04T09:00:00.0000000" -> "2026-05-04T09:00:00" (local time, which JavaScript parses as local).
     static string Trim(string? dt) => dt is { Length: >= 19 } ? dt[..19] : dt ?? "";
+
+    // "https://outlook.office.com/owa/?itemid=X&exvsurl=1&path=/calendar/item" 404s in today's Outlook on the web.
+    internal static string? CalendarItemUrl(string? webLink)
+    {
+        if (!Uri.TryCreate(webLink, UriKind.Absolute, out var uri)) return webLink;
+        var itemId = System.Web.HttpUtility.ParseQueryString(uri.Query)["itemid"];
+        return string.IsNullOrEmpty(itemId) ? webLink
+            : $"{uri.Scheme}://{uri.Host}/calendar/item/{Uri.EscapeDataString(itemId)}";
+    }
 
     internal static string? FindJoinUrl(string? text)
     {

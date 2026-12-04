@@ -27,4 +27,12 @@ public class MeetingLinkTests
     {
         Assert.Null(OutlookRestSource.FindJoinUrl(url));
     }
+
+    [Fact]
+    public void RewritesLegacyOwaEventLinkToCalendarItemUrl()
+    {
+        Assert.Equal("https://outlook.office.com/calendar/item/AAMk%2Bab%2Fc%3D",
+            OutlookRestSource.CalendarItemUrl("https://outlook.office.com/owa/?itemid=AAMk%2Bab%2Fc%3D&exvsurl=1&path=/calendar/item"));
+        Assert.Equal("https://example.com/x", OutlookRestSource.CalendarItemUrl("https://example.com/x"));
+    }
 }
