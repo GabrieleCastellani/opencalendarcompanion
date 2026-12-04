@@ -110,6 +110,10 @@ sealed partial class OutlookRestSource(ITokenProvider tokens, HttpClient? client
             : $"{uri.Scheme}://{uri.Host}/calendar/item/{Uri.EscapeDataString(itemId)}";
     }
 
+    // Teams opens an event from its Outlook id, written with URL-safe characters (from #7).
+    internal static string? TeamsLink(string? id) => string.IsNullOrWhiteSpace(id) ? null :
+        "msteams://teams.microsoft.com/l/meeting/details?eventId=" + id.Replace('/', '-').Replace('+', '_');
+
     internal static string? FindJoinUrl(string? text)
     {
         if (string.IsNullOrEmpty(text)) return null;

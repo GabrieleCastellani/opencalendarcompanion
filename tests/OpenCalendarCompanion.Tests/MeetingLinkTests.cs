@@ -35,4 +35,12 @@ public class MeetingLinkTests
             OutlookRestSource.CalendarItemUrl("https://outlook.office.com/owa/?itemid=AAMk%2Bab%2Fc%3D&exvsurl=1&path=/calendar/item"));
         Assert.Equal("https://example.com/x", OutlookRestSource.CalendarItemUrl("https://example.com/x"));
     }
+
+    [Theory]
+    [InlineData("A/B+C=", "msteams://teams.microsoft.com/l/meeting/details?eventId=A-B_C=")]
+    [InlineData(null, null)]
+    public void TeamsLinkUsesTheEventIdWithTeamsAlphabet(string? id, string? expected)
+    {
+        Assert.Equal(expected, OutlookRestSource.TeamsLink(id));
+    }
 }

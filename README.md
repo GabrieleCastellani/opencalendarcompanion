@@ -36,11 +36,13 @@ Each app checks GitHub for a new version a few seconds after it starts, and asks
 - **Join** buttons for Teams, Zoom, Webex, Google Meet, and other online-meeting links.
 - **Search** across subject, location, organizer, and body preview.
 - **Hover over an event** to see its full subject, time, location, and organizer.
-- **Right-click an event** to join it, copy the meeting link, open it in Outlook on the web, or email the organizer.
+- **Right-click an event** to join it, copy the meeting link, open it in Outlook or Teams, or email the organizer.
 - Follows the Windows light or dark theme. Options to start with Windows (quietly, in the background) and to switch accounts.
 - Closing its taskbar window, or **Exit** from the tray menu, quits the app.
 
-Read-only by design. Creating or editing events opens Outlook on the web by default. The **...** menu can switch this to Outlook Classic, which opens the matching appointment directly; if Outlook Classic can't find it, the event opens on the web instead.
+Read-only by design. Creating or editing events opens Outlook on the web by default. The **...** menu can switch this to Outlook Classic, which opens the matching appointment directly (if it can't find it, the event opens on the web instead), or to Teams when the Teams app is installed.
+
+**Keep open** in the **...** menu turns the popup into a normal window: it stays open when you click away, and you can drag it by its header to keep your calendar on a second monitor.
 
 ## People features
 

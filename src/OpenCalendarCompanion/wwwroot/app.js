@@ -29,6 +29,8 @@ if (host) {
       refresh(true);
     } else if (m.type === "shown") {
       onShown();
+    } else if (m.type === "teamsAvailable") {
+      state.teamsAvailable = m.available === true;
     }
   });
 }
@@ -119,7 +121,9 @@ const state = {
   view: localStorage.getItem("view") === "agenda" ? "agenda" : "day",
   weekStartsMonday,
   showWeekNumbers: weekStartsMonday && localStorage.getItem("showWeekNumbers") === "true",
-  openInClassic: localStorage.getItem("appointmentOpener") === "classic",
+  opener: ["classic", "teams"].includes(localStorage.getItem("appointmentOpener")) ? localStorage.getItem("appointmentOpener") : "web",
+  teamsAvailable: false,
+  keepOpen: localStorage.getItem("keepOpen") === "true",
   showAllDay: localStorage.getItem("showAllDay") !== "false",
   range: null,          // { start, end } currently loaded
   events: [],
@@ -599,13 +603,21 @@ function renderPicker() {
 
 // ---------- actions ----------
 function join(ev) { send({ type: "join", url: ev.joinUrl }); }
+// Teams is offered only when its desktop app is installed; otherwise a saved Teams choice opens the web.
+const eventOpener = () => state.opener === "teams" && !state.teamsAvailable ? "web" : state.opener;
 function openEvent(ev) {
-  if (state.openInClassic) send({ type: "openEvent", subject: ev.subject, start: ev.start, end: ev.end, isAllDay: ev.isAllDay, webLink: ev.webLink });
-  else if (ev.webLink) send({ type: "open", url: ev.webLink });
+  const opener = eventOpener();
+  if (opener === "web" && !ev.webLink) return;
+  send({ type: "openEvent", opener, id: ev.id, subject: ev.subject, start: ev.start, end: ev.end, isAllDay: ev.isAllDay, webLink: ev.webLink });
 }
-function setOpenInClassic(classic) {
-  state.openInClassic = classic;
-  localStorage.setItem("appointmentOpener", classic ? "classic" : "web");
+function setOpener(opener) {
+  state.opener = opener;
+  localStorage.setItem("appointmentOpener", opener);
+}
+function toggleKeepOpen() {
+  state.keepOpen = !state.keepOpen;
+  localStorage.setItem("keepOpen", String(state.keepOpen));
+  send({ type: "keepOpen", on: state.keepOpen });
 }
 
 function toggleAllDay() {
@@ -647,7 +659,7 @@ function eventMenu(e, ev) {
   showMenu(e.clientX, e.clientY, [
     ev.joinUrl && ["Join", () => join(ev)],
     ev.joinUrl && ["Copy meeting link", () => { send({ type: "copy", text: ev.joinUrl }); toast("Join link copied"); }],
-    (ev.webLink || state.openInClassic) && ["Open in Outlook", () => openEvent(ev)],
+    (ev.webLink || eventOpener() !== "web") && [eventOpener() === "teams" ? "Open in Teams" : "Open in Outlook", () => openEvent(ev)],
     ev.organizerEmail && !ev.isOrganizer && ["Email organizer", () => send({ type: "mail", to: ev.organizerEmail, subject: ev.subject })],
   ]);
 }
@@ -656,7 +668,11 @@ function eventMenu(e, ev) {
 $("today").onclick = () => { $("search").value = ""; state.query = ""; select(new Date()); };
 $("prevWeek").onclick = () => select(addDays(state.selected, -7));
 $("nextWeek").onclick = () => select(addDays(state.selected, 7));
-$("newEvent").onclick = () => send({ type: "newEvent", classic: state.openInClassic });
+$("newEvent").onclick = () => send({ type: "newEvent", opener: eventOpener() });
+// With Keep open on, drag the header (not its buttons) to move the window.
+$("top").addEventListener("mousedown", (e) => {
+  if (state.keepOpen && e.button === 0 && !e.target.closest("button")) send({ type: "drag" });
+});
 $("dateHeading").onclick = () => {
   const el = $("monthPicker"), open = el.hidden;
   if (open) { pickerMonth = new Date(state.selected.getFullYear(), state.selected.getMonth(), 1); renderPicker(); }
@@ -674,6 +690,7 @@ $("more").onclick = (e) => {
     ["Refresh", () => refresh(true)],
     ["Open Outlook on the web", () => send({ type: "open", url: "https://outlook.office.com/calendar/" })],
     "-",
+    ["Keep open", toggleKeepOpen, { role: "menuitemcheckbox", "aria-checked": String(state.keepOpen) }],
     ["Show all-day events", toggleAllDay, { role: "menuitemcheckbox", "aria-checked": String(state.showAllDay) }],
     ["Start week on Sunday", () => setWeekStartsMonday(false),
       { role: "menuitemradio", "aria-checked": String(!state.weekStartsMonday) }],
@@ -683,10 +700,12 @@ $("more").onclick = (e) => {
       state.weekStartsMonday ? toggleWeekNumbers : null,
       { role: "menuitemcheckbox", "aria-checked": String(state.showWeekNumbers) }],
     "-",
-    ["Open events in Outlook on the web", () => setOpenInClassic(false),
-      { role: "menuitemradio", "aria-checked": String(!state.openInClassic) }],
-    ["Open events in Outlook Classic", () => setOpenInClassic(true),
-      { role: "menuitemradio", "aria-checked": String(state.openInClassic) }],
+    ["Open events in Outlook on the web", () => setOpener("web"),
+      { role: "menuitemradio", "aria-checked": String(eventOpener() === "web") }],
+    ["Open events in Outlook Classic", () => setOpener("classic"),
+      { role: "menuitemradio", "aria-checked": String(eventOpener() === "classic") }],
+    state.teamsAvailable && ["Open events in Teams", () => setOpener("teams"),
+      { role: "menuitemradio", "aria-checked": String(eventOpener() === "teams") }],
     "-",
     ["About Open Calendar Companion", () => send({ type: "open", url: "https://github.com/shanselman/opencalendarcompanion" })],
   ]);
@@ -722,6 +741,8 @@ setInterval(() => { if (!state.query) render(); }, 60000);
 setInterval(() => ensure(true), 5 * 60000);
 
 render(true);
+send({ type: "getTeamsAvailable" });
+if (state.keepOpen) send({ type: "keepOpen", on: true });
 ensure();
 
 // ---------- demo data (used when opened outside the app, e.g. for screenshots) ----------

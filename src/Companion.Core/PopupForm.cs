@@ -36,7 +36,27 @@ public sealed class PopupForm : Form
         BackColor = Color.FromArgb(0x1F, 0x1F, 0x1F);
         Icon = AppIcon.Get();
         Controls.Add(view);
-        if (Environment.GetEnvironmentVariable("OCC_PIN") != "1") Deactivate += (_, _) => HidePopup();
+        if (Environment.GetEnvironmentVariable("OCC_PIN") == "1") keepOpen = true;
+        Deactivate += (_, _) => { if (!keepOpen) HidePopup(); };
+    }
+
+    // Keep open: a normal window that stays put when you click away and can be dragged by its header.
+    bool keepOpen;
+    Rectangle? keptBounds;
+
+    void SetKeepOpen(bool on)
+    {
+        keepOpen = on;
+        TopMost = !on;
+        if (!on) keptBounds = null;
+    }
+
+    void BeginDrag()
+    {
+        if (!keepOpen || !IsOpen) return;
+        ReleaseCapture();
+        SendMessage(Handle, 0x00A1, 2, 0); // WM_NCLBUTTONDOWN on HTCAPTION: Windows moves the window until release
+        keptBounds = Bounds;
     }
 
     // WS_MINIMIZEBOX | WS_SYSMENU let the taskbar button minimize and restore a borderless window.
@@ -123,13 +143,15 @@ public sealed class PopupForm : Form
             if (horizontalTaskbar) x = Math.Clamp(p.X - w / 2, wa.Left + margin, wa.Right - w - margin);
             else y = Math.Clamp(p.Y - h / 2, wa.Top + margin, wa.Bottom - h - margin);
         }
+        var bounds = new Rectangle(x, y, w, h);
+        if (keepOpen && keptBounds is { } kept && Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(kept))) bounds = kept;
 
         // Cloak while restoring so the window doesn't flash at its old spot or play the restore animation.
         Cloak(true);
         restoring = true;
         if (!Visible) Show();
         if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
-        Bounds = new Rectangle(x, y, w, h);
+        Bounds = bounds;
         restoring = false;
         Cloak(false);
         Activate();
@@ -186,6 +208,8 @@ public sealed class PopupForm : Form
                 break;
             case "mail": OpenUrl(MailtoUrl(Str(m, "to"), Str(m, "subject"))); break;
             case "hide": HidePopup(); break;
+            case "keepOpen": SetKeepOpen(m.TryGetProperty("on", out var on) && on.ValueKind == JsonValueKind.True); break;
+            case "drag": BeginDrag(); break;
             default:
                 if (AppMessage != null) await AppMessage(type, m.Clone());
                 break;
@@ -245,6 +269,8 @@ public sealed class PopupForm : Form
     [DllImport("user32.dll")] static extern bool RegisterHotKey(IntPtr hWnd, int id, uint modifiers, uint vk);
     [DllImport("user32.dll")] static extern bool UnregisterHotKey(IntPtr hWnd, int id);
     [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+    [DllImport("user32.dll")] static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] static extern IntPtr SendMessage(IntPtr hWnd, int msg, int wParam, int lParam);
 }
 
 internal sealed class PopupScreenPreference

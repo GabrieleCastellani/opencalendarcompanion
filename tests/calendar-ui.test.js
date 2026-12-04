@@ -184,6 +184,28 @@ test("a failed preference save reports the error and leaves visibility unchanged
   assert.equal(app.errors.length, 1);
 });
 
+test("Keep open is remembered and tells the window on startup", () => {
+  const app = calendar();
+  app.choose("more", "Keep open");
+  assert.equal(app.storage.get("keepOpen"), "true");
+  assert.equal(app.messages.at(-1).type, "keepOpen");
+  assert.equal(app.messages.at(-1).on, true);
+  const restarted = calendar(app.storage);
+  assert.ok(restarted.messages.some((m) => m.type === "keepOpen" && m.on === true));
+});
+
+test("Teams is offered only when installed, and a saved Teams choice falls back to the web", () => {
+  const app = calendar(new Map([["appointmentOpener", "teams"]]));
+  app.get("more").click();
+  assert.ok(!app.get("menu").children.some((c) => c.textContent === "Open events in Teams"));
+  app.get("newEvent").click();
+  assert.equal(app.messages.at(-1).opener, "web");
+  app.read("state.teamsAvailable = true");
+  app.choose("more", "Open events in Teams");
+  app.get("newEvent").click();
+  assert.equal(app.messages.at(-1).opener, "teams");
+});
+
 test("search honors toggles while loading and uses the complete cached results when shown again", async () => {
   const app = calendar();
   await app.reply(events);
