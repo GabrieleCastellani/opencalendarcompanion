@@ -38,7 +38,15 @@ const DAY = 86400000;
 const startOfDay = (d) => new Date(d.getFullYear(), d.getMonth(), d.getDate());
 const addDays = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 const sameDay = (a, b) => a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate();
-const weekStart = (d) => addDays(startOfDay(d), -d.getDay());
+const weekStart = (d) => addDays(startOfDay(d), -((d.getDay() + (state.weekStartsMonday ? 6 : 0)) % 7));
+// UTC arithmetic avoids daylight-saving shifts when calculating ISO weeks.
+function isoWeek(d) {
+  const thursday = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
+  thursday.setUTCDate(thursday.getUTCDate() + 3 - ((thursday.getUTCDay() + 6) % 7));
+  const year = thursday.getUTCFullYear();
+  const number = Math.ceil(((thursday - Date.UTC(year, 0, 1)) / DAY + 1) / 7);
+  return { year, number };
+}
 const pad = (n) => String(n).padStart(2, "0");
 const localIso = (d) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
 const fmt = (opts) => new Intl.DateTimeFormat(undefined, opts);
@@ -105,9 +113,12 @@ function icon(name, cls) {
 
 // ---------- state ----------
 const $ = (id) => document.getElementById(id);
+const weekStartsMonday = localStorage.getItem("weekStartsMonday") === "true";
 const state = {
   selected: startOfDay(new Date()),
   view: localStorage.getItem("view") === "agenda" ? "agenda" : "day",
+  weekStartsMonday,
+  showWeekNumbers: weekStartsMonday && localStorage.getItem("showWeekNumbers") === "true",
   range: null,          // { start, end } currently loaded
   events: [],
   categories: {},
@@ -181,6 +192,25 @@ function select(day, scroll = true) {
   ensure();
 }
 
+function setWeekStartsMonday(monday) {
+  if (state.weekStartsMonday === monday) return;
+  state.weekStartsMonday = monday;
+  if (!monday) state.showWeekNumbers = false;
+  localStorage.setItem("weekStartsMonday", String(monday));
+  localStorage.setItem("showWeekNumbers", String(state.showWeekNumbers));
+  render(false);
+  if (!$("monthPicker").hidden) renderPicker();
+  ensure();
+}
+
+function toggleWeekNumbers() {
+  if (!state.weekStartsMonday) return;
+  state.showWeekNumbers = !state.showWeekNumbers;
+  localStorage.setItem("showWeekNumbers", String(state.showWeekNumbers));
+  renderWeek();
+  if (!$("monthPicker").hidden) renderPicker();
+}
+
 function eventsOn(day, list = state.events) {
   const s = startOfDay(day), e = addDays(s, 1);
   return list.filter((ev) => ev.s < e && ev.e > s && !(ev.isAllDay && ev.e.getTime() === s.getTime()));
@@ -203,6 +233,13 @@ function renderHeader() {
 
 function renderWeek() {
   const start = weekStart(state.selected), today = startOfDay(new Date());
+  const label = $("weekNumber");
+  label.hidden = !state.showWeekNumbers;
+  if (state.showWeekNumbers) {
+    const week = isoWeek(state.selected);
+    label.textContent = `Week ${week.number}`;
+    label.title = `ISO week ${week.number}, ${week.year}`;
+  }
   const days = [];
   for (let i = 0; i < 7; i++) {
     const d = addDays(start, i);
@@ -223,12 +260,20 @@ function statusClasses(ev) {
 }
 
 function joinButton(ev, iconOnly) {
-  return h("button", { class: "join" + (iconOnly ? " icon-only" : ""), title: "Join", "aria-label": `Join ${ev.subject}`,
+  return h("button", { class: "join" + (iconOnly ? " icon-only" : ""), title: `${eventTooltip(ev)}\nClick to join`, "aria-label": `Join ${ev.subject}`,
     onclick: (e) => { e.stopPropagation(); join(ev); } }, icon("video"), iconOnly ? null : "Join");
 }
 
 function details(ev) {
   return [ev.location, ev.isOrganizer ? null : ev.organizer].filter(Boolean);
+}
+
+function eventTooltip(ev) {
+  const end = ev.isAllDay ? addDays(ev.e, -1) : ev.e;
+  const format = (date) => `${ev.isAllDay ? "All day" : fmtTime.format(date)}, ${fmtAgendaDay.format(date)}`;
+  const organizer = ev.organizer || (ev.isOrganizer ? "You" : null);
+  return [ev.subject, `Starts: ${format(ev.s)}`, `Ends: ${format(end)}`,
+    ev.location && `Location: ${ev.location}`, organizer && `Organizer: ${organizer}`].filter(Boolean).join("\n");
 }
 
 function renderDay(scroll) {
@@ -239,7 +284,7 @@ function renderDay(scroll) {
 
   $("allDay").replaceChildren(...allDay.map((ev) =>
     h("div", { class: ["event", "compact", ...statusClasses(ev)].join(" "), style: colorVars(ev), tabindex: 0,
-      onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev) },
+      title: eventTooltip(ev), onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev) },
       h("span", { class: "line" }, h("span", { class: "t" }, ev.subject)))));
 
   const grid = h("div", { class: "grid" });
@@ -284,6 +329,7 @@ function renderDay(scroll) {
     if (ev.isRecurring && height >= 56 && pxWidth > 80) body.push(icon("recur", "recur"));
     grid.append(h("div", {
       class: cls.join(" "), tabindex: 0, role: "button", "aria-label": `${ev.subject}, ${fmtTime.format(ev.s)} to ${fmtTime.format(ev.e)}`,
+      title: eventTooltip(ev),
       style: { ...colorVars(ev), top: top + "px", height: height + "px",
         left: `calc(${it.col / it.cols * 100}% + 1px)`, width: `calc(${it.span / it.cols * 100}% - 3px)` },
       onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev),
@@ -355,7 +401,8 @@ function agendaList(groups, emptyText) {
     for (const ev of list) {
       const time = ev.isAllDay ? "All day" : fmtTime.format(ev.s);
       wrap.append(h("div", { class: ["ag-item", ...statusClasses(ev)].join(" "), role: "button", tabindex: 0, style: colorVars(ev),
-        onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev), onkeydown: (e) => { if (e.key === "Enter") openEvent(ev); } },
+        title: eventTooltip(ev), onclick: () => openEvent(ev), oncontextmenu: (e) => eventMenu(e, ev),
+        onkeydown: (e) => { if (e.key === "Enter") openEvent(ev); } },
         h("div", { class: "ag-time" }, time, ev.isAllDay ? null : h("div", { class: "sub" }, fmtTime.format(ev.e))),
         h("div", { class: "ag-bar" }),
         h("div", { class: "ag-body" }, h("div", { class: "t" }, ev.subject),
@@ -427,7 +474,7 @@ function renderUpNext() {
     h("span", { class: "subject" }, ev.subject),
     ...(started ? [] : [h("span", { class: "when" }, `Starts in ${duration(ev.s - new Date())}`)]));
   el.onclick = () => (ev.joinUrl ? join(ev) : openEvent(ev));
-  el.title = ev.joinUrl ? "Join" : "Open";
+  el.title = `${eventTooltip(ev)}\nClick to ${ev.joinUrl ? "join" : "open"}`;
   el.hidden = false;
 }
 
@@ -437,10 +484,16 @@ function renderPicker() {
   const el = $("monthPicker");
   const first = new Date(pickerMonth.getFullYear(), pickerMonth.getMonth(), 1);
   const start = weekStart(first), today = startOfDay(new Date());
-  const grid = h("div", { class: "mp-grid" });
+  const grid = h("div", { class: state.showWeekNumbers ? "mp-grid with-week-numbers" : "mp-grid" });
+  if (state.showWeekNumbers) grid.append(h("div", { class: "dow week-column", title: "ISO week number", "aria-label": "ISO week number" }, "Wk"));
   for (let i = 0; i < 7; i++) grid.append(h("div", { class: "dow" }, fmtDow.format(addDays(start, i))));
   for (let i = 0; i < 42; i++) {
     const d = addDays(start, i);
+    if (state.showWeekNumbers && i % 7 === 0) {
+      const week = isoWeek(d);
+      grid.append(h("div", { class: "mp-week-number week-column", title: `ISO week ${week.number}, ${week.year}`,
+        "aria-label": `Week ${week.number}, ${week.year}` }, String(week.number)));
+    }
     const cls = [d.getMonth() !== first.getMonth() && "other", sameDay(d, today) && "today", sameDay(d, state.selected) && "sel"].filter(Boolean).join(" ");
     grid.append(h("button", { class: cls, onclick: () => select(d), "aria-label": fmtAgendaDay.format(d) }, String(d.getDate())));
   }
@@ -466,7 +519,8 @@ function toast(text) {
 function showMenu(x, y, items) {
   const el = $("menu");
   el.replaceChildren(...items.filter(Boolean).map((it) => it === "-" ? h("hr") :
-    h("button", { role: "menuitem", onclick: () => { hideMenu(); it[1](); } }, it[0])));
+    h("button", { role: "menuitem", ...it[2], disabled: !it[1],
+      onclick: it[1] && (() => { hideMenu(); it[1](); }) }, it[0])));
   el.hidden = false;
   const r = el.getBoundingClientRect();
   el.style.left = Math.max(4, Math.min(x, innerWidth - r.width - 4)) + "px";
@@ -506,6 +560,14 @@ $("more").onclick = (e) => {
   showMenu(r.right - 220, r.bottom + 4, [
     ["Refresh", () => refresh(true)],
     ["Open Outlook on the web", () => send({ type: "open", url: "https://outlook.office.com/calendar/" })],
+    "-",
+    ["Start week on Sunday", () => setWeekStartsMonday(false),
+      { role: "menuitemradio", "aria-checked": String(!state.weekStartsMonday) }],
+    ["Start week on Monday", () => setWeekStartsMonday(true),
+      { role: "menuitemradio", "aria-checked": String(state.weekStartsMonday) }],
+    [state.weekStartsMonday ? "Show ISO week numbers" : "ISO week numbers require Monday",
+      state.weekStartsMonday ? toggleWeekNumbers : null,
+      { role: "menuitemcheckbox", "aria-checked": String(state.showWeekNumbers) }],
     "-",
     ["About Open Calendar Companion", () => send({ type: "open", url: "https://github.com/shanselman/opencalendarcompanion" })],
   ]);
