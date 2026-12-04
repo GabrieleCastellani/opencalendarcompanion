@@ -46,18 +46,18 @@ static class Updater
             var available = await manager.CheckForUpdatesAsync();
             if (!available)
             {
-                if (interactive) MessageBox.Show("You're on the latest version.", app.Name);
+                if (interactive) Prompt("You're on the latest version.", app.Name);
                 return;
             }
             if (manager.LatestRelease == null || manager.GetCompatibleReleaseAsset(manager.LatestRelease) == null)
             {
-                if (interactive) MessageBox.Show("No compatible OpenCompanion update is available for this PC.", app.Name);
+                if (interactive) Prompt("No compatible OpenCompanion update is available for this PC.", app.Name);
                 return;
             }
             var tag = manager.LatestRelease?.TagName ?? "a new version";
             var notes = manager.GetChangelog(true) ?? "";
             if (notes.Length > 800) notes = notes[..800] + "…";
-            var answer = MessageBox.Show($"{app.Name} {tag} is available.\n\n{notes}\n\nUpdate and restart now?",
+            var answer = Prompt($"{app.Name} {tag} is available.\n\n{notes}\n\nUpdate and restart now?",
                 "Update available", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
             if (answer != DialogResult.Yes) return;
             installing = true;
@@ -74,8 +74,25 @@ static class Updater
         catch (Exception ex)
         {
             System.Diagnostics.Debug.WriteLine($"Update failed: {ex}");
-            if (interactive || installing) MessageBox.Show("Couldn't update:\n" + ex.Message, app.Name);
+            if (interactive || installing) Prompt("Couldn't update:\n" + ex.Message, app.Name);
         }
         finally { busy = false; }
+    }
+
+    // An ownerless MessageBox can open on another monitor, behind the TopMost popup, with no taskbar
+    // button. Own it with an invisible TopMost window on the monitor under the mouse.
+    static DialogResult Prompt(string text, string caption,
+        MessageBoxButtons buttons = MessageBoxButtons.OK, MessageBoxIcon icon = MessageBoxIcon.None)
+    {
+        var area = Screen.FromPoint(Cursor.Position).WorkingArea;
+        using var owner = new Form
+        {
+            FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false, TopMost = true, Opacity = 0,
+            StartPosition = FormStartPosition.Manual, Size = new Size(1, 1),
+            Location = new Point(area.Left + area.Width / 2, area.Top + area.Height / 2),
+        };
+        owner.Show();
+        owner.Activate();
+        return MessageBox.Show(owner, text, caption, buttons, icon);
     }
 }
