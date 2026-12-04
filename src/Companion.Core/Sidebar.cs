@@ -68,7 +68,8 @@ public sealed partial class PopupForm
         Location = Screen.FromPoint(Cursor.Position).WorkingArea.Location;
         AppBar(ABM_NEW);
         registered = true;
-        if (autoHide && AppBar(ABM_SETAUTOHIDEBAREX, 1) == 0) this.autoHide = false;
+        // The cursor slides past an edge shared with another monitor, so auto-hide could never be revealed there.
+        if (autoHide && (EdgeSharedWithAnotherScreen() || AppBar(ABM_SETAUTOHIDEBAREX, 1) == 0)) this.autoHide = false;
         var grip = (int)(4 * DeviceDpi / 96.0);
         Padding = side == "left" ? new Padding(0, 0, grip, 0) : new Padding(grip, 0, 0, 0);
         Cursor = Cursors.SizeWE;
@@ -101,7 +102,7 @@ public sealed partial class PopupForm
         var c = Cursor.Position;
         var edge = Screen.FromHandle(Handle).Bounds;
         var toggle = collapsed
-            ? c.Y >= Top && c.Y < Bottom && (dock == "left" ? c.X <= edge.Left : c.X >= edge.Right - 1)
+            ? edge.Contains(c) && c.Y >= Top && c.Y < Bottom && (dock == "left" ? c.X == edge.Left : c.X == edge.Right - 1)
             : !Bounds.Contains(c) && ActiveForm != this;
         if (!toggle) pendingSince = null;
         else if ((pendingSince ??= DateTime.UtcNow) < DateTime.UtcNow.AddMilliseconds(-SystemInformation.MouseHoverTime))
@@ -109,6 +110,13 @@ public sealed partial class PopupForm
             SetCollapsed(!collapsed);
             pendingSince = null;
         }
+    }
+
+    bool EdgeSharedWithAnotherScreen()
+    {
+        var b = Screen.FromHandle(Handle).Bounds;
+        var x = dock == "left" ? b.Left - 1 : b.Right;
+        return Screen.AllScreens.Any(s => s.Bounds.IntersectsWith(new Rectangle(x, b.Top, 1, b.Height)));
     }
 
     void SetCollapsed(bool on)
