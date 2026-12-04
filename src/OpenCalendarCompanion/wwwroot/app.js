@@ -120,6 +120,7 @@ const state = {
   weekStartsMonday,
   showWeekNumbers: weekStartsMonday && localStorage.getItem("showWeekNumbers") === "true",
   openInClassic: localStorage.getItem("appointmentOpener") === "classic",
+  showAllDay: localStorage.getItem("showAllDay") !== "false",
   range: null,          // { start, end } currently loaded
   events: [],
   categories: {},
@@ -212,9 +213,11 @@ function toggleWeekNumbers() {
   if (!$("monthPicker").hidden) renderPicker();
 }
 
+function isEventVisible(ev) { return state.showAllDay || !ev.isAllDay; }
+
 function eventsOn(day, list = state.events) {
   const s = startOfDay(day), e = addDays(s, 1);
-  return list.filter((ev) => ev.s < e && ev.e > s && !(ev.isAllDay && ev.e.getTime() === s.getTime()));
+  return list.filter((ev) => isEventVisible(ev) && ev.s < e && ev.e > s && !(ev.isAllDay && ev.e.getTime() === s.getTime()));
 }
 
 // ---------- rendering ----------
@@ -442,7 +445,7 @@ async function renderSearch() {
   if (!state.search.events) { $("scroller").replaceChildren(h("div", { class: "empty" }, "Searching…")); return; }
   const q = state.query.toLowerCase();
   const hits = state.search.events.filter((e) =>
-    [e.subject, e.location, e.organizer, e.preview].some((x) => x && x.toLowerCase().includes(q)));
+    isEventVisible(e) && [e.subject, e.location, e.organizer, e.preview].some((x) => x && x.toLowerCase().includes(q)));
   const byDay = new Map();
   for (const ev of hits) {
     const k = startOfDay(ev.s).getTime();
@@ -516,6 +519,12 @@ function setOpenInClassic(classic) {
   localStorage.setItem("appointmentOpener", classic ? "classic" : "web");
 }
 
+function toggleAllDay() {
+  state.showAllDay = !state.showAllDay;
+  localStorage.setItem("showAllDay", String(state.showAllDay));
+  render();
+}
+
 function toast(text) {
   const el = $("toast");
   el.textContent = text;
@@ -569,6 +578,7 @@ $("more").onclick = (e) => {
     ["Refresh", () => refresh(true)],
     ["Open Outlook on the web", () => send({ type: "open", url: "https://outlook.office.com/calendar/" })],
     "-",
+    ["Show all-day events", toggleAllDay, { role: "menuitemcheckbox", "aria-checked": String(state.showAllDay) }],
     ["Start week on Sunday", () => setWeekStartsMonday(false),
       { role: "menuitemradio", "aria-checked": String(!state.weekStartsMonday) }],
     ["Start week on Monday", () => setWeekStartsMonday(true),

@@ -37,7 +37,7 @@ function ui(saved = new Map()) {
       tag, props: props || {}, children: children.flat(),
       append(...items) { this.children.push(...items); },
     }),
-    icon: () => ({}), eventsOn: () => [], refresh: () => {}, send: () => {},
+    icon: () => ({}), eventsOn: () => [], refresh: () => {}, send: () => {}, toggleAllDay: () => {},
   });
   const run = (code) => vm.runInContext(code, context);
   context.render = () => run("renderWeek()");
