@@ -116,6 +116,23 @@ public sealed partial class PopupForm : Form
     }
 
     Point? lastAnchor;
+    // Our pinned taskbar button, looked up once off the UI thread, for opens that don't start from a taskbar click.
+    Task<Point?>? taskbarButton;
+
+    public void FindTaskbarButton(Point preferred) => taskbarButton = TaskbarPlacement.FindButtonAsync(preferred);
+
+    // First open after a cold start. Launched from the pinned button, the cursor is still on it; otherwise
+    // (Start menu, shortcut) open above the button if the lookup finds it in time.
+    public async Task ShowInitialPopupAsync(Point launchPoint)
+    {
+        var anchor = launchPoint;
+        if (Screen.FromPoint(launchPoint).WorkingArea.Contains(launchPoint) && taskbarButton != null)
+        {
+            try { anchor = await taskbarButton.WaitAsync(TimeSpan.FromMilliseconds(250)) ?? launchPoint; }
+            catch (TimeoutException) { }
+        }
+        if (!IsOpen) ShowPopup(anchor);
+    }
 
     public void ShowPopupFromLauncher()
     {
@@ -137,9 +154,21 @@ public sealed partial class PopupForm : Form
             Post(new { type = "shown" });
             return;
         }
+        // No taskbar click to go by (hotkey, tray menu, first open after --background): use the button lookup.
+        if (anchor == null && lastAnchor == null && taskbarButton is { IsCompletedSuccessfully: true, Result: { } button })
+            lastAnchor = button;
         var screen = Screen.FromPoint(screenPreference.Select(anchor, Cursor.Position));
         screenPreference.Remember(screen.Bounds.Location);
         var wa = screen.WorkingArea;
+
+        // Cloak while restoring so the window doesn't flash at its old spot or play the restore animation.
+        Cloak(true);
+        restoring = true;
+        if (!Visible) Show();
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        // Land on the target monitor first so DeviceDpi is that monitor's when sizing (as the sidebar does).
+        Location = wa.Location;
+
         var scale = DeviceDpi / 96.0;
         var margin = (int)(12 * scale);
         var w = (int)(420 * scale);
@@ -157,12 +186,8 @@ public sealed partial class PopupForm : Form
         var bounds = new Rectangle(x, y, w, h);
         if (keepOpen && keptBounds is { } kept && Screen.AllScreens.Any(s => s.WorkingArea.IntersectsWith(kept))) bounds = kept;
 
-        // Cloak while restoring so the window doesn't flash at its old spot or play the restore animation.
-        Cloak(true);
-        restoring = true;
-        if (!Visible) Show();
-        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
         Bounds = bounds;
+        if (Bounds != bounds) Bounds = bounds; // a kept spot on a monitor with another DPI gets rescaled once by WM_DPICHANGED
         restoring = false;
         Cloak(false);
         Activate();
