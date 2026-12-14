@@ -31,7 +31,7 @@ if (host) {
       const p = pending.get(m.id);
       if (!p) return;
       pending.delete(m.id);
-      m.type === "data" ? p.resolve(m) : p.reject(new Error(m.message));
+      m.type === "data" ? p.resolve(m) : p.reject(Object.assign(new Error(m.message), { userFacing: m.userFacing }));
     } else if (m.type === "refresh") {
       refresh(true);
     } else if (m.type === "shown") {
@@ -170,6 +170,7 @@ const state = {
   showWeekends: localStorage.getItem("showWeekends") !== "false",
   range: null,          // { start, end } currently loaded
   events: [],
+  isPartial: false,
   categories: {},
   calendars: [],        // every calendar in the mailbox, from the last load
   extraCalendars: new Set(readJson("extraCalendars", [])), // ids of non-default calendars to show
@@ -217,16 +218,17 @@ async function ensure(force = false) {
     if (state.loading !== req) return;
     state.range = range;
     state.events = data.events.map(parseEvent);
+    state.isPartial = data.isPartial;
     state.categories = data.categories || {};
     if (Array.isArray(data.calendars) && data.calendars.length) state.calendars = data.calendars;
     state.loadedAt = Date.now();
-    showStatus(null);
     const failed = data.failedCalendars || [];
     if (failed.length) toast(`Couldn't load ${failed.join(", ")}.`);
   } catch (err) {
     if (state.loading !== req) return;
     state.error = err.message;
-    showStatus(state.loadedAt ? "Couldn't refresh. Saved events may be out of date; Join is disabled." : "Couldn't load your calendar.", true);
+    const message = err.userFacing ? err.message : state.loadedAt ? "Couldn't refresh." : "Couldn't load your calendar.";
+    showStatus(message + (state.loadedAt ? " Saved events may be out of date; Join is disabled." : ""), true);
   } finally {
     clearTimeout(slow);
     if (state.loading === req) state.loading = null;
@@ -246,13 +248,13 @@ function onShown() {
   render(true);
 }
 
-function showStatus(text, retry) {
+function showStatus(text, retry, busy = !retry) {
   const el = $("status");
   el.replaceChildren();
   if (!text) { el.hidden = true; el.className = "status"; return; }
   el.className = retry ? "status is-error" : "status";
   el.title = retry ? state.error || text : text;
-  if (!retry) el.append(h("span", { class: "status-spinner", "aria-hidden": "true" }));
+  if (busy) el.append(h("span", { class: "status-spinner", "aria-hidden": "true" }));
   el.append(h("span", { class: "status-text" }, text));
   if (retry) el.append(" ", h("button", { type: "button", class: "status-action", onclick: () => ensure(true) }, "Try again"));
   el.hidden = false;
@@ -330,6 +332,10 @@ function updateSnow() {
 // ---------- rendering ----------
 function render(scroll) {
   hideTooltip();
+  if (!state.loading && state.error === null) {
+    const partial = state.query ? state.search?.isPartial : state.isPartial;
+    showStatus(partial ? "Some results are missing. Open Outlook to see the full calendar." : null, false, false);
+  }
   renderHeader();
   renderWeek();
   if (state.query) renderSearch();
@@ -634,15 +640,16 @@ async function renderSearch() {
       const data = await load(addDays(today, -30), addDays(today, 90));
       if (state.search !== search) return;
       search.events = data.events.map((e) => ({ ...parseEvent(e), version }));
+      search.isPartial = data.isPartial;
     } catch (err) {
       if (state.search !== search) return;
-      search.error = err.message;
+      search.error = err.userFacing ? err.message : "Couldn't search your calendar.";
     }
-    if (state.query) renderSearch();
+    if (state.query) render(false);
     return;
   }
   if (state.search.error != null) {
-    $("scroller").replaceChildren(h("div", { class: "empty" }, "Couldn't search your calendar.",
+    $("scroller").replaceChildren(h("div", { class: "empty" }, state.search.error,
       h("button", { type: "button", class: "status-action", onclick: () => refresh(true) }, "Try again")));
     return;
   }
