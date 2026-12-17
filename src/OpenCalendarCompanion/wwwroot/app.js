@@ -897,11 +897,30 @@ function clockClick(e) {
   if (ev) ev.joinUrl ? join(ev) : openEvent(ev);
 }
 
-// Runs every second, so it rebuilds the face only when what it shows changes (the clock, or another
-// meeting or phase) and otherwise just updates it in place; that keeps hover and keyboard focus there.
+// The clock wakes only when what it shows can change: on each second while it shows seconds (its own, or a
+// countdown's last minute either side of the start), otherwise on the minute, which is when meetings start
+// and the time and minute counts move. Off or hidden, it keeps no timer at all, so it costs nothing unused.
+let clockTimer = 0;
+function scheduleClock(cd) {
+  clearTimeout(clockTimer);
+  clockTimer = 0;
+  if (!clockShown()) return;
+  const c = state.clock, step = c.seconds || (cd && (c.countdownSeconds || cd.ms <= 60000)) ? 1000 : 60000;
+  clockTimer = setTimeout(clockTick, step - (Date.now() % step) + 5); // just past the boundary, never just short
+}
+function clockTick() {
+  clockTimer = 0;
+  const wasCounting = state.clockKey !== "clock";
+  renderClock();
+  if (wasCounting !== (state.clockKey !== "clock")) renderUpNext(); // Up Next follows a countdown's start or end
+}
+
+// Rebuilds the face only when what it shows changes (the clock, or another meeting or phase) and otherwise
+// just updates it in place; that keeps hover and keyboard focus there. Every call also sets the next wake-up,
+// so a refresh that brings a meeting into its last minute starts the seconds at once.
 function renderClock() {
   const el = $("clock"), c = state.clock;
-  if (!clockShown()) { el.hidden = true; state.clockKey = ""; return; }
+  if (!clockShown()) { el.hidden = true; state.clockKey = ""; scheduleClock(null); return; }
   const now = new Date(), cd = countdown(now);
   const key = cd ? `${cd.ev.id}|${cd.ev.start}|${cd.phase}` : "clock";
   if (key !== state.clockKey) {
@@ -940,6 +959,7 @@ function renderClock() {
   if (el.className !== cls) el.className = cls;
   el.style.setProperty("--clock-color", c[`${stage}Color`] || `var(--clock-${stage})`);
   el.hidden = false;
+  scheduleClock(cd);
 }
 
 // ---------- tooltips ----------
@@ -1764,14 +1784,6 @@ setInterval(() => {
   if (delayed || (!state.loading && now - state.loadedAt >= FRESH_FOR)) ensure(true, true);
   else render();
 }, 60000);
-
-// The clock alone ticks every second; Up Next follows it only when a countdown starts or ends.
-setInterval(() => {
-  if (!state.clock.on) return;
-  const wasCounting = state.clockKey !== "clock";
-  renderClock();
-  if (wasCounting !== (state.clockKey !== "clock")) renderUpNext();
-}, 1000);
 
 render(true);
 send({ type: "getTeamsAvailable" });

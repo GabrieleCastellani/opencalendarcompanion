@@ -141,7 +141,7 @@ function calendar(storage = new Map(), saveError = null) {
     control.click();
   };
   return {
-    get, doc, choose, menuButtons, menuLabel, findSetting, findCal, openSettings, clickSetting, messages, errors, storage, documentListeners, windowListeners,
+    get, doc, choose, menuButtons, menuLabel, findSetting, findCal, openSettings, clickSetting, messages, errors, storage, documentListeners, windowListeners, timers, intervals,
     setViewport: (w, h) => { context.innerWidth = w; context.innerHeight = h; },
     advance: (milliseconds) => { currentTime += milliseconds; },
     tick: () => intervals.forEach((fn) => fn()),
@@ -1258,4 +1258,32 @@ test("a click acts on the meeting on screen even if another has just taken over 
   app.advance(2000); // Design review enters its ten-minute window before the next render
   app.get("clock").children[0].click();
   assert.equal(app.messages.at(-1).webLink, running.webLink);
+});
+
+test("the clock wakes on the minute, on the second only while seconds show, and not at all when off", async () => {
+  // The clock aims 5 ms past a second or minute boundary; no other timer in the app ends in 5.
+  const wakeups = (app) => [...app.timers.values()].map((t) => t.delay).filter((d) => d % 1000 === 5);
+  const off = calendar();
+  await off.reply([nine]);
+  assert.deepEqual(wakeups(off), []);
+  assert.equal(off.intervals.length, 1, "only the calendar's own minute timer");
+
+  const minutes = calendar(clockOn());
+  await minutes.reply([nine]);
+  assert.deepEqual(wakeups(minutes), [60005]);
+  minutes.advance(30000);
+  minutes.windowListeners.resize();
+  assert.deepEqual(wakeups(minutes), [30005], "aligned to the next whole minute, one timer at a time");
+
+  const seconds = calendar(clockOn({ seconds: true }));
+  await seconds.reply([nine]);
+  assert.deepEqual(wakeups(seconds), [1005]);
+
+  const lastMinute = calendar(clockOn());
+  await lastMinute.reply([meeting("Standup", "2026-12-04T08:01:00", "2026-12-04T08:15:00")]);
+  assert.equal(clockText(lastMinute), "−1min");
+  assert.deepEqual(wakeups(lastMinute), [1005], "seconds start as the last minute does");
+  lastMinute.advance(1000);
+  lastMinute.flushTimers(1005);
+  assert.equal(clockText(lastMinute), "−0:59");
 });
