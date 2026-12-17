@@ -1326,6 +1326,54 @@ test("browsing a distant week keeps the countdown and separately verifies today'
   assert.equal(app.messages.filter((m) => m.type === "join").length, 1);
 });
 
+test("the separate clock load warns once for incomplete results without affecting verified Join", async () => {
+  const app = await withClock();
+  const loads = () => app.messages.filter((m) => m.type === "load");
+  const next = { ...nine, start: "2026-12-04T08:03:00", joinUrl: "https://teams.microsoft.com/l/meetup-join/today" };
+  const replyToday = async (flags) => {
+    const request = loads().at(-1);
+    assert.equal(request.start, "2026-12-04T00:00:00");
+    app.receive({ type: "data", id: request.id, events: [next], ...flags });
+    await Promise.resolve();
+    assert.equal(loads().at(-1), request);
+  };
+  app.get("nextWeek").click();
+  app.get("nextWeek").click();
+  await app.reply([]);
+  await replyToday({ isPartial: true });
+  assert.match(app.get("toast").textContent, /countdown/i);
+  assert.equal(app.get("toast").hidden, false);
+  assert.equal(app.get("status").hidden, true, "the selected week's status is independent");
+  const face = app.get("clock").querySelector("button");
+  assert.equal(face.disabled, false);
+  face.click();
+  assert.equal(app.messages.at(-1).url, next.joinUrl);
+
+  app.flushTimers(2000);
+  app.windowListeners.resize();
+  assert.equal(app.get("toast").hidden, true);
+  for (const flags of [{ isPartial: true }, {}, { failedCalendars: ["Shared"] }]) {
+    app.emit({ type: "refresh" });
+    await app.reply([]);
+    await replyToday(flags);
+    assert.equal(app.get("toast").hidden, !flags.failedCalendars, "warn again only after recovery");
+  }
+  assert.equal(loads().length, 10, "no additional requests for incomplete results");
+});
+
+test("a superseded partial clock response cannot warn about the current calendar", async () => {
+  const app = await withClock();
+  app.get("nextWeek").click();
+  app.get("nextWeek").click();
+  await app.reply([]);
+  const stale = app.messages.at(-1);
+  app.get("today").click();
+  await app.reply([]);
+  app.receive({ type: "data", id: stale.id, events: [], isPartial: true, failedCalendars: ["Shared"] });
+  await Promise.resolve();
+  assert.equal(app.get("toast").textContent, "");
+});
+
 test("a failed or superseded clock refresh cannot replace a newer calendar response", async () => {
   const app = await withClock([]);
   const lastLoad = () => app.messages.filter((m) => m.type === "load").at(-1);

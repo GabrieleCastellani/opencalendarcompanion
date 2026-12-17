@@ -859,6 +859,11 @@ async function loadClockDay(day, version) {
     const data = await load(day.start, day.end);
     if (state.clockWindow !== request || state.refreshVersion !== version) return;
     request.events = data.events.map(parseEvent);
+    // Keep verified meetings usable and warn once until a complete refresh succeeds.
+    request.incomplete = !!(data.isPartial || data.failedCalendars?.length);
+    if (request.incomplete && !previous?.incomplete && state.clock.on) {
+      toast("The countdown may miss meetings. Check Outlook.");
+    }
   } catch {
     if (state.clockWindow !== request || state.refreshVersion !== version) return;
     request.events = [];
