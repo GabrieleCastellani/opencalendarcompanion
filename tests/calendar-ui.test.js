@@ -1290,15 +1290,70 @@ test("a clock setting that can't be saved puts the field back and keeps the old 
   assert.match(app.get("toast").textContent, /Couldn't save clock settings/);
 });
 
-test("the clock turns off while the calendar shows weeks that leave today out, and returns with today", async () => {
-  const app = await withClock([meeting("Sprint review", "2026-12-04T08:05:00", "2026-12-04T08:30:00")]);
+test("browsing a distant week keeps the countdown and separately verifies today's Join", async () => {
+  const soon = { ...nine, start: "2026-12-04T08:05:00", joinUrl: "https://teams.microsoft.com/l/meetup-join/old" };
+  const app = await withClock([soon]);
+  const loads = () => app.messages.filter((m) => m.type === "load");
+  const face = app.get("clock").querySelector("button");
+  app.get("nextWeek").click();
+  await app.reply([soon]);
+  assert.equal(loads().length, 2, "the nearby week already includes today");
+  app.get("nextWeek").click();
   assert.equal(clockText(app), "−5min");
+  assert.equal(face.disabled, true);
+  await app.reply([meeting("Away", "2026-12-18T10:00:00", "2026-12-18T11:00:00")]);
+  assert.equal(loads().length, 4);
+  assert.equal(loads().at(-1).start, "2026-12-04T00:00:00");
+  assert.equal(loads().at(-1).end, "2026-12-05T00:00:00");
+  app.windowListeners.resize();
+  assert.equal(loads().length, 4, "renders share the in-flight request");
+  face.click();
+  assert.equal(app.messages.some((m) => m.type === "join"), false);
+  const updated = { ...soon, joinUrl: "https://teams.microsoft.com/l/meetup-join/current" };
+  await app.reply([updated]);
+  assert.equal(face.disabled, false);
+  face.click();
+  assert.equal(app.messages.at(-1).url, updated.joinUrl);
+  assert.match(app.get("scroller").textContent, /Away/);
+  assert.equal(app.get("upNext").hidden, true);
+
+  app.emit({ type: "resumed" });
+  assert.equal(face.disabled, true);
+  await app.reply([]);
+  await app.reply([]);
+  assert.match(clockText(app), /^0?8:00$/);
+  face.click();
+  assert.equal(app.messages.filter((m) => m.type === "join").length, 1);
+});
+
+test("a failed or superseded clock refresh cannot replace a newer calendar response", async () => {
+  const app = await withClock([]);
+  const lastLoad = () => app.messages.filter((m) => m.type === "load").at(-1);
   app.get("nextWeek").click();
-  assert.equal(app.get("clock").hidden, false, "next week still keeps today loaded");
   app.get("nextWeek").click();
-  assert.equal(app.get("clock").hidden, true);
+  await app.reply([]);
+  const failed = lastLoad();
+  await app.fail("Offline", failed);
+  app.windowListeners.resize();
+  assert.equal(lastLoad(), failed, "no retry loop on render");
+  assert.match(app.get("toast").textContent, /countdown/);
+  app.emit({ type: "refresh" });
+  await app.reply([]);
+  const stale = lastLoad();
   app.get("today").click();
-  assert.equal(app.get("clock").hidden, false);
+  await app.reply([{ ...nine, start: "2026-12-04T08:04:00" }]);
+  await app.reply([], stale);
+  assert.equal(clockText(app), "−4min");
+});
+
+test("a disabled countdown never adds a request for today when browsing distant weeks", async () => {
+  for (const options of [{ on: false }, { before: 0, after: "off" }]) {
+    const app = await withClock([], options);
+    app.get("nextWeek").click();
+    app.get("nextWeek").click();
+    await app.reply([]);
+    assert.equal(app.messages.filter((m) => m.type === "load").length, 3);
+  }
 });
 
 test("a click acts on the meeting on screen even if another has just taken over the countdown", async () => {
@@ -1334,6 +1389,61 @@ test("the clock wakes on the minute, on the second only while seconds show, and 
   lastMinute.advance(1000);
   lastMinute.flushTimers(1005);
   assert.equal(clockText(lastMinute), "−0:59");
+});
+
+// Follow only the clock's own scheduled wakeups, including its 5 ms boundary margin.
+function fireClock(app, expected) {
+  const timer = app.timers.get(app.read("clockTimer"));
+  assert.equal(timer.delay, expected);
+  app.advance(timer.delay);
+  app.flushTimers(timer.delay);
+}
+
+test("a half-minute start wakes the clock for entry, stage changes and the last minute", async () => {
+  const app = await withClock([meeting("Standup", "2026-12-04T08:10:30", "2026-12-04T08:40:30")]);
+  assert.match(clockText(app), /^0?8:00$/);
+  fireClock(app, 30005);
+  assert.equal(clockText(app), "−10min");
+  for (let minute = 1; minute <= 9; minute++) {
+    fireClock(app, 30000); // wall clock
+    fireClock(app, 30000); // meeting
+    if (minute === 5) assert.match(app.get("clock").className, /stage-soon/);
+  }
+  assert.match(app.get("clock").className, /stage-now/);
+  assert.equal(clockText(app), "−1:00");
+  fireClock(app, 1000);
+  assert.equal(clockText(app), "−0:59");
+});
+
+test("meeting-relative wakeups cover a start without a countdown, elapsed time and expiry", async () => {
+  const app = await withClock([meeting("Standup", "2026-12-04T08:00:17", "2026-12-04T08:10:17")],
+    { before: 0, afterMinutes: 2 });
+  fireClock(app, 17005);
+  assert.equal(clockText(app), "+0:00");
+  for (let second = 1; second <= 60; second++) fireClock(app, 1000);
+  assert.equal(clockText(app), "+1min");
+  fireClock(app, 43000);
+  fireClock(app, 17000);
+  assert.match(clockText(app), /^0?8:02$/);
+});
+
+test("Until end follows the end time even when its seconds differ from the start", async () => {
+  const running = meeting("Handoff", "2026-12-04T07:45:15", "2026-12-04T08:01:42");
+  const app = await withClock([running], { after: "until" });
+  assert.equal(clockText(app), "2min left");
+  fireClock(app, 42005);
+  assert.match(app.get("clock").className, /stage-now/);
+  fireClock(app, 1000);
+  assert.equal(clockText(app), "0:59left");
+});
+
+test("an upcoming countdown replaces a running meeting at its exact entry time", async () => {
+  const running = meeting("Workshop", "2026-12-04T07:30:00", "2026-12-04T08:30:00");
+  const next = meeting("Review", "2026-12-04T08:10:12", "2026-12-04T08:40:00");
+  const app = await withClock([running, next], { after: "until" });
+  assert.equal(clockText(app), "30min left");
+  fireClock(app, 12005);
+  assert.equal(clockText(app), "−10min");
 });
 
 test("an unverified countdown cannot join during refresh, after failure, or after removal", async () => {

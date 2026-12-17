@@ -259,6 +259,7 @@ const state = {
   clock: readClock(),
   range: null,          // { start, end } currently loaded
   verifiedRange: null,  // portion of the loaded range refreshed most recently
+  clockWindow: null,    // verified events around now, independent of the selected week
   events: [],
   isPartial: false,
   categories: {},
@@ -345,6 +346,8 @@ async function ensure(force = false, preferToday = false) {
       state.isPartial = data.isPartial;
     }
     state.verifiedRange = requested;
+    // Do not include tomorrow's stale busy dots after a today-only refresh.
+    if (covers(requested, day)) state.clockWindow = { ...requested, version: state.refreshVersion, events };
     state.categories = data.categories || {};
     if (Array.isArray(data.calendars) && data.calendars.length) {
       state.calendars = data.calendars;
@@ -840,36 +843,74 @@ function countsForClock(ev, include) {
     (ev.response === "TentativelyAccepted" || ev.response === "NotResponded" || ev.showAs === "Tentative");
 }
 
-// The clock needs today's events. A short top dock gives priority to the existing controls and Up Next.
-function clockShown(now) {
-  if (!state.clock.on || state.settingsOpen || state.mini || (state.dock.side === "top" && innerHeight < 216)) return false;
-  const range = calendarRange(), today = startOfDay(now);
-  return range.start <= today && today < range.end;
+// A short top dock gives priority to the existing controls and Up Next.
+function clockShown() {
+  return state.clock.on && !state.settingsOpen && !state.mini && !(state.dock.side === "top" && innerHeight < 216);
 }
 
-// Prefer the earliest upcoming meeting, otherwise the most recently started one.
-function clockMeeting(now, c) {
-  if (!c.before && c.after === "off") return null;
-  const horizon = now + c.before * 60000, verifiedEnd = state.verifiedRange?.end ?? Infinity;
-  const since = c.after === "since" ? now - c.afterMinutes * 60000 : -Infinity;
+// Reuse the calendar response when it includes today. For distant weeks fetch just today,
+// once per completed refresh. The previous countdown stays visible but fails canJoin's version check.
+async function loadClockDay(day, version) {
+  const previous = state.clockWindow;
+  const keep = previous && previous.version !== version;
+  const request = { ...day, version, events: keep ? previous.events : [] };
+  state.clockWindow = request;
+  try {
+    const data = await load(day.start, day.end);
+    if (state.clockWindow !== request || state.refreshVersion !== version) return;
+    request.events = data.events.map(parseEvent);
+  } catch {
+    if (state.clockWindow !== request || state.refreshVersion !== version) return;
+    request.events = [];
+    toast("Couldn't refresh the meeting countdown.");
+  }
+  renderClock();
+  renderUpNext();
+}
+
+function clockWindow(now) {
+  const win = state.clockWindow;
+  if (state.loadedAt && !state.loading && state.error === null &&
+      (win?.version !== state.refreshVersion || now < win.start || now >= win.end)) {
+    const start = startOfDay(new Date(now));
+    loadClockDay({ start, end: addDays(start, 1) }, state.refreshVersion);
+  }
+  return state.clockWindow;
+}
+
+// The earliest upcoming meeting takes priority over a running one once it enters the countdown.
+function clockMeeting(now, c, wall) {
+  const win = clockWindow(now);
+  if (!win) return { wakeAt: wall };
   let next, running;
-  for (const ev of state.events) {
-    // Tomorrow's cached invitation must not displace a verified Join after a today-only refresh.
-    if (ev.e <= now || ev.s > horizon || ev.s >= verifiedEnd || !countsForClock(ev, c.include)) continue;
+  // Anything later cannot enter the countdown before the next wall-clock tick.
+  const horizon = wall + c.before * 60000;
+  const since = c.after === "since" ? now - c.afterMinutes * 60000 : -Infinity;
+  for (const ev of win.events) {
+    if (ev.e <= now || ev.s > horizon || ev.s >= win.end || !countsForClock(ev, c.include)) continue;
     if (ev.s > now) {
       if (!next || ev.s < next.s) next = ev;
     } else if (c.after !== "off" && ev.s > since && (!running || ev.s > running.s)) running = ev;
   }
-  return next || running;
+  const entry = next ? next.s - c.before * 60000 : Infinity;
+  return entry <= now ? { ev: next, wakeAt: +next.s } : { ev: running, wakeAt: entry };
 }
 
-function countdown(now, c) {
-  const ev = clockMeeting(now, c);
-  if (!ev) return null;
+// Meetings need not start on a whole minute. Track the next change relative to the
+// meeting as well as the wall clock, including entry when only the time is showing.
+function clockFrame(now, c) {
+  const minute = 60000;
+  const step = c.seconds ? 1000 : minute;
+  const wall = now + step - now % step;
+  if (!c.before && c.after === "off") return { wakeAt: wall };
+  const { ev, wakeAt } = clockMeeting(now, c, wall);
+  if (!ev) return { wakeAt: Math.min(wall, wakeAt) };
   const phase = ev.s > now ? "before" : c.after;
   const ms = phase === "until" ? ev.e - now : Math.abs(ev.s - now);
-  const stage = phase === "since" || ms <= c.nowAt * 60000 ? "now" : ms <= c.soonAt * 60000 ? "soon" : "normal";
-  return { ev, phase, ms, stage };
+  const stage = phase === "since" || ms <= c.nowAt * minute ? "now" : ms <= c.soonAt * minute ? "soon" : "normal";
+  const unit = c.countdownSeconds || ms <= minute ? 1000 : minute;
+  const change = phase === "since" ? unit - ms % unit : ms % unit || unit;
+  return { cd: { ev, phase, ms, stage }, wakeAt: Math.min(wall, wakeAt, +ev.e, now + change) };
 }
 
 // Round time remaining up and elapsed time down. Build both labels from the same amount.
@@ -945,8 +986,8 @@ function renderClock() {
   clearTimeout(clockTimer);
   clockTimer = 0;
   const el = $("clock"), c = state.clock;
-  const now = new Date(), shown = clockShown(now);
-  const cd = shown ? countdown(now.getTime(), c) : null;
+  const now = new Date(), shown = clockShown();
+  const { cd, wakeAt } = shown ? clockFrame(now.getTime(), c) : {};
   const key = cd ? `${cd.ev.id}|${cd.ev.start}|${cd.phase}` : "clock";
   if (clockView && (!shown || key !== clockView.key)) {
     if (ttTarget === clockView.face) hideTooltip();
@@ -973,9 +1014,8 @@ function renderClock() {
   if (cd) updateClockMeeting(clockView, cd.ev, time.formatted, text.label);
   el.style.setProperty("--clock-color", c[`${stage}Color`] || `var(--clock-${stage})`);
 
-  // Aim just past the next minute boundary, or the next second only while seconds are showing.
-  const step = c.seconds || (cd && (c.countdownSeconds || cd.ms <= 60000)) ? 1000 : 60000;
-  clockTimer = setTimeout(clockTick, step - (Date.now() % step) + 5);
+  // Aim just past the boundary even when rendering took a few milliseconds.
+  clockTimer = setTimeout(clockTick, Math.max(0, wakeAt - Date.now()) + 5);
 }
 
 // ---------- tooltips ----------
