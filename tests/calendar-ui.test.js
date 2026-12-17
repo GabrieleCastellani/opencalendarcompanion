@@ -1235,3 +1235,27 @@ test("a clock setting that can't be saved puts the field back and keeps the old 
   assert.equal(app.read("state.clock.soonAt"), 5);
   assert.match(app.get("toast").textContent, /Couldn't save clock settings/);
 });
+
+test("the clock turns off while the calendar shows weeks that leave today out, and returns with today", async () => {
+  const app = calendar(clockOn());
+  await app.reply([meeting("Sprint review", "2026-12-04T08:05:00", "2026-12-04T08:30:00")]);
+  assert.equal(clockText(app), "−5min");
+  app.get("nextWeek").click();
+  assert.equal(app.get("clock").hidden, false, "next week still keeps today loaded");
+  app.get("nextWeek").click();
+  assert.equal(app.get("clock").hidden, true);
+  app.get("today").click();
+  assert.equal(app.get("clock").hidden, false);
+});
+
+test("a click acts on the meeting on screen even if another has just taken over the countdown", async () => {
+  const running = meeting("Workshop", "2026-12-04T07:30:00", "2026-12-04T09:00:00", { webLink: "https://outlook.office.com/calendar/item/workshop" });
+  const app = calendar(clockOn({ after: "until" }));
+  await app.reply([running, nine]);
+  app.advance(49 * 60000 + 59000);
+  app.tick();
+  assert.match(app.get("clock").children[0].children[1].textContent, /Workshop/);
+  app.advance(2000); // Design review enters its ten-minute window before the next render
+  app.get("clock").children[0].click();
+  assert.equal(app.messages.at(-1).webLink, running.webLink);
+});

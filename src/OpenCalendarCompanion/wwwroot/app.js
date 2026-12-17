@@ -829,12 +829,20 @@ function countsForClock(ev) {
   return include === "tentative" && (TENTATIVE.includes(ev.response) || ev.showAs === "Tentative");
 }
 
+// The clock goes away while the calendar shows weeks far enough from today that today's meetings are not
+// loaded, rather than show a time with no countdown it can trust; it comes back with today.
+function clockShown() {
+  if (!state.clock.on) return false;
+  const range = calendarRange(), today = startOfDay(new Date());
+  return range.start <= today && today < range.end;
+}
+
 // What the clock counts toward right now: { ev, phase: "before" | "since" | "until", ms, stage }, or null
 // for the plain clock. A meeting about to start wins over one already running, so back-to-back meetings
 // point at the one you still have to get to.
 function countdown(now = new Date()) {
   const c = state.clock;
-  if (!c.on) return null;
+  if (!clockShown()) return null;
   const stage = (ms) => ms <= c.nowAt * 60000 ? "now" : ms <= c.soonAt * 60000 ? "soon" : "normal";
   const list = state.events.filter(countsForClock);
   if (c.before > 0) {
@@ -881,18 +889,19 @@ function clockTime(d) {
 
 const setText = (el, text) => { if (el && el.textContent !== text) el.textContent = text; };
 
-// The meeting under the clock right now. A refresh replaces every event object, and an old one fails the
-// Join check, so a click looks the meeting up again rather than keeping the one the face was built for.
-function clockClick() {
-  const cd = countdown();
-  if (cd) cd.ev.joinUrl ? join(cd.ev) : openEvent(cd.ev);
+// A click acts on the meeting the face shows. Each render hands the face the latest copy of that meeting,
+// since a refresh replaces every event and an old one fails the Join check; choosing again at click time
+// instead could pick a meeting that has just taken over the countdown but is not on screen yet.
+function clockClick(e) {
+  const ev = e.currentTarget._clockEvent;
+  if (ev) ev.joinUrl ? join(ev) : openEvent(ev);
 }
 
 // Runs every second, so it rebuilds the face only when what it shows changes (the clock, or another
 // meeting or phase) and otherwise just updates it in place; that keeps hover and keyboard focus there.
 function renderClock() {
   const el = $("clock"), c = state.clock;
-  if (!c.on) { el.hidden = true; state.clockKey = ""; return; }
+  if (!clockShown()) { el.hidden = true; state.clockKey = ""; return; }
   const now = new Date(), cd = countdown(now);
   const key = cd ? `${cd.ev.id}|${cd.ev.start}|${cd.phase}` : "clock";
   if (key !== state.clockKey) {
@@ -917,6 +926,7 @@ function renderClock() {
     setText(meta.children[1], cd.ev.subject);
     meta.children[2].hidden = !cd.ev.joinUrl;
     attachTooltip(face, cd.ev);
+    face._clockEvent = cd.ev;
     face.disabled = !!cd.ev.joinUrl && !canJoin(cd.ev);
     const when = { before: "starts in", since: "started", until: "ends in" }[cd.phase];
     face.setAttribute("aria-label", `${cd.ev.joinUrl ? "Join" : "Open"} ${cd.ev.subject}, ${when} ${text.digits.replace(/^[−+]/, "")} ${text.unit}`.trim());
