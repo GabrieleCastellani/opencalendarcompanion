@@ -1035,30 +1035,37 @@ test("Calendars summarizes selections and keeps focus on the same calendar after
 });
 
 // ---------- clock & meeting countdown ----------
-const clockText = (app) => {
-  const face = app.get("clock").children[0];
-  return face ? face.children[0].textContent : "";
-};
+const clockText = (app) => findClass(app.get("clock"), "clock-digits")?.textContent || "";
 const clockOn = (extra = {}) => new Map([["clock", JSON.stringify({ on: true, hours: "24", ...extra })]]);
+async function withClock(events = [], options = {}, saveError = null) {
+  const app = calendar(clockOn(options), saveError);
+  await app.reply(events);
+  return app;
+}
+function advanceMinutes(app, minutes) {
+  app.advance(minutes * 60000);
+  app.tick();
+}
+function changeInput(input, value) {
+  input.value = value;
+  input.listeners.change({ target: input });
+}
 const meeting = (subject, start, end, extra = {}) => ({ ...event(subject, start, end), ...extra });
 const nine = meeting("Design review", "2026-12-04T09:00:00", "2026-12-04T09:30:00", { webLink: "https://outlook.office.com/calendar/item/nine" });
 
 test("editing clock thresholds keeps both stages ordered and their hints current without losing focus", async () => {
-  const app = calendar(clockOn({ soonAt: 3, nowAt: 5 }));
-  await app.reply([]);
+  const app = await withClock([], { soonAt: 3, nowAt: 5 });
   assert.equal(app.read("state.clock.nowAt"), 3, "invalid saved thresholds are repaired");
   app.openSettings("clock");
   const soon = app.findSetting("clock-soonAt"), now = app.findSetting("clock-nowAt");
   const hints = () => app.get("settingsView").textContent;
   now.focus();
-  now.value = "8";
-  now.listeners.change({ target: now });
+  changeInput(now, "8");
   assert.equal(soon.value, "8");
   assert.equal(app.findSetting("clock-nowAt"), now);
   assert.equal(app.doc.activeElement, now);
   assert.match(hints(), /NowFrom 8 min to go/);
-  soon.value = "2";
-  soon.listeners.change({ target: soon });
+  changeInput(soon, "2");
   assert.equal(now.value, "2");
   assert.match(hints(), /NowFrom 2 min to go/);
   const saved = JSON.parse(app.storage.get("clock"));
@@ -1067,19 +1074,16 @@ test("editing clock thresholds keeps both stages ordered and their hints current
 });
 
 test("clock color and time hints update in place, including the hidden clock's LED palette", async () => {
-  const app = calendar(clockOn());
-  await app.reply([]);
+  const app = await withClock();
   app.read('getComputedStyle = el => ({ getPropertyValue: () => el.className.includes("led") ? "#ffb900" : "#8a5100" })');
   app.openSettings("clock");
   assert.equal(app.findSetting("clock-soonColor").getAttribute("value"), "#8a5100");
   app.clickSetting("clock", "clock-display-led");
   const color = app.findSetting("clock-soonColor"), soon = app.findSetting("clock-soonAt");
   assert.equal(color.getAttribute("value"), "#ffb900");
-  soon.value = "9";
-  soon.listeners.change({ target: soon });
+  changeInput(soon, "9");
   assert.match(app.get("settingsView").textContent, /SoonFrom 9 min to go · Theme color/);
-  color.value = "#a13344";
-  color.listeners.change({ target: color });
+  changeInput(color, "#a13344");
   assert.equal(app.findSetting("clock-soonColor"), color);
   assert.match(app.get("settingsView").textContent, /SoonFrom 9 min to go · Custom color/);
 });
@@ -1113,8 +1117,7 @@ test("the clock and meeting highlights start on, and closing the panel remembers
 });
 
 test("closing the clock preserves custom settings and respects earlier off choices", async () => {
-  const app = calendar(clockOn({ before: 15, size: "large" }));
-  await app.reply([]);
+  const app = await withClock([], { before: 15, size: "large" });
   app.get("disableClock").click();
   const saved = JSON.parse(app.storage.get("clock"));
   assert.equal(saved.before, 15);
@@ -1137,67 +1140,54 @@ test("a failed close keeps the clock running and reports the save failure", asyn
 });
 
 test("the clock counts down to the next accepted meeting, changing stage and hiding Up Next", async () => {
-  const app = calendar(clockOn());
-  await app.reply([nine]);
+  const app = await withClock([nine]);
   assert.match(clockText(app), /^0?8:00$/);
   assert.equal(app.get("upNext").hidden, false);
 
-  app.advance(52 * 60000);
-  app.tick();
+  advanceMinutes(app, 52);
   assert.equal(clockText(app), "−8min");
   assert.match(app.get("clock").className, /stage-normal/);
   assert.equal(app.get("upNext").hidden, true);
 
-  app.advance(4 * 60000);
-  app.tick();
+  advanceMinutes(app, 4);
   assert.equal(clockText(app), "−4min");
   assert.match(app.get("clock").className, /stage-soon/);
   assert.match(app.get("clock").className, /flash/);
 
-  app.advance(3.5 * 60000);
-  app.tick();
+  advanceMinutes(app, 3.5);
   assert.equal(clockText(app), "−0:30");
   assert.match(app.get("clock").className, /stage-now/);
   assert.match(app.get("clock").className, /flash/);
-  assert.match(app.get("clock").children[0].children[1].textContent, /Design review/);
+  assert.match(findClass(app.get("clock"), "clock-meta").textContent, /Design review/);
 
-  app.get("clock").children[0].click();
+  app.get("clock").querySelector("button").click();
   assert.equal(app.messages.at(-1).webLink, nine.webLink);
 });
 
 test("after the start the clock counts minutes late, or minutes left, then returns to the time", async () => {
-  const late = calendar(clockOn());
-  await late.reply([nine]);
-  late.advance(62 * 60000);
-  late.tick();
+  const late = await withClock([nine]);
+  advanceMinutes(late, 62);
   assert.equal(clockText(late), "+2min");
   assert.match(late.get("clock").className, /stage-now/);
-  late.advance(4 * 60000);
-  late.tick();
+  advanceMinutes(late, 4);
   assert.match(clockText(late), /^0?9:06$/);
 
-  const left = calendar(clockOn({ after: "until" }));
-  await left.reply([nine]);
-  left.advance(62 * 60000);
-  left.tick();
+  const left = await withClock([nine], { after: "until" });
+  advanceMinutes(left, 62);
   assert.equal(clockText(left), "28min left");
   assert.match(left.get("clock").className, /stage-normal/);
-  left.advance(25 * 60000);
-  left.tick();
+  advanceMinutes(left, 25);
   assert.equal(clockText(left), "3min left");
   assert.match(left.get("clock").className, /stage-soon/);
 });
 
 test("the next meeting's countdown wins over one already running", async () => {
-  const app = calendar(clockOn());
-  await app.reply([meeting("Standup", "2026-12-04T08:30:00", "2026-12-04T09:00:00"), nine]);
-  app.advance(32 * 60000);
-  app.tick();
+  const app = await withClock([meeting("Standup", "2026-12-04T08:30:00", "2026-12-04T09:00:00"), nine]);
+  advanceMinutes(app, 32);
   assert.equal(clockText(app), "+2min");
-  app.advance(25 * 60000);
-  app.tick();
+  advanceMinutes(app, 25);
   assert.equal(clockText(app), "−3min");
-  assert.match(app.get("clock").children[0].children[1].textContent, /Design review/);
+  assert.match(findClass(app.get("clock"), "clock-meta").textContent, /Design review/);
 });
 
 test("only the meetings the clock settings include are counted", async () => {
@@ -1206,17 +1196,13 @@ test("only the meetings the clock settings include are counted", async () => {
   const focus = meeting("Focus time", "2026-12-04T08:05:00", "2026-12-04T08:30:00",
     { isOrganizer: true, preview: "Microsoft Viva Insights scheduled this event according to your plan." });
 
-  const byDefault = calendar(clockOn());
-  await byDefault.reply([tentative, focus]);
+  const byDefault = await withClock([tentative, focus]);
   assert.match(clockText(byDefault), /^0?8:00$/);
-  const organizer = calendar(clockOn());
-  await organizer.reply([mine]);
+  const organizer = await withClock([mine]);
   assert.equal(clockText(organizer), "−5min");
-  const acceptedOnly = calendar(clockOn({ include: "accepted" }));
-  await acceptedOnly.reply([mine]);
+  const acceptedOnly = await withClock([mine], { include: "accepted" });
   assert.match(clockText(acceptedOnly), /^0?8:00$/);
-  const all = calendar(clockOn({ include: "tentative" }));
-  await all.reply([tentative]);
+  const all = await withClock([tentative], { include: "tentative" });
   assert.equal(clockText(all), "−5min");
 });
 
@@ -1231,13 +1217,11 @@ test("saved clock settings that no longer fit fall back one by one", async () =>
 });
 
 test("numbers save quietly, clamped, without rebuilding Settings under the pointer", async () => {
-  const app = calendar(clockOn());
-  await app.reply([]);
+  const app = await withClock();
   app.openSettings("clock");
   const input = app.findSetting("clock-before");
   const before = app.get("settingsView").children[0];
-  input.value = "90";
-  input.listeners.change({ target: input });
+  changeInput(input, "90");
   assert.equal(input.value, "60");
   assert.equal(JSON.parse(app.storage.get("clock")).before, 60);
   assert.equal(app.get("settingsView").children[0], before);
@@ -1254,9 +1238,8 @@ test("the clock follows the theme unless LED is chosen, and a custom color wins 
   assert.doesNotMatch(app.get("clock").className, /\bled\b/);
   assert.deepEqual(colors.at(-1), ["--clock-color", "var(--clock-normal)"]);
 
-  app.advance(55 * 60000);
-  app.tick();
-  assert.match(app.get("clock").children[0].children[1].textContent, /Design review.*Join/);
+  advanceMinutes(app, 55);
+  assert.match(findClass(app.get("clock"), "clock-meta").textContent, /Design review.*Join/);
 
   const led = calendar(clockOn({ display: "led", normalColor: "#123456" }));
   led.get("clock").style.setProperty = (name, value) => colors.push([name, value]);
@@ -1267,16 +1250,15 @@ test("the clock follows the theme unless LED is chosen, and a custom color wins 
 
 test("after a refresh the countdown joins the refreshed meeting and shows its new subject and link", async () => {
   const soon = meeting("Sprint review", "2026-12-04T08:05:00", "2026-12-04T08:30:00");
-  const app = calendar(clockOn());
-  await app.reply([soon]);
-  const face = app.get("clock").children[0];
-  assert.equal(face.children[1].children[2].hidden, true);
+  const app = await withClock([soon]);
+  const face = app.get("clock").querySelector("button");
+  assert.equal(findClass(face, "clock-join").hidden, true);
 
   app.emit({ type: "refresh" });
   await app.reply([{ ...soon, subject: "Sprint review (moved room)", joinUrl: "https://teams.microsoft.com/l/meetup-join/sprint" }]);
-  assert.equal(app.get("clock").children[0], face, "same meeting and phase keep the same face");
-  assert.match(face.children[1].textContent, /moved room/);
-  assert.equal(face.children[1].children[2].hidden, false);
+  assert.equal(app.get("clock").querySelector("button"), face, "same meeting and phase keep the same face");
+  assert.match(findClass(face, "clock-meta").textContent, /moved room/);
+  assert.equal(findClass(face, "clock-join").hidden, false);
 
   face.click();
   assert.equal(app.messages.at(-1).type, "join");
@@ -1284,38 +1266,32 @@ test("after a refresh the countdown joins the refreshed meeting and shows its ne
 });
 
 test("an emptied minutes field keeps the saved value instead of turning the countdown off", async () => {
-  const app = calendar(clockOn({ before: 15 }));
-  await app.reply([]);
+  const app = await withClock([], { before: 15 });
   app.openSettings("clock");
   const input = app.findSetting("clock-before");
-  input.value = "";
-  input.listeners.change({ target: input });
+  changeInput(input, "");
   assert.equal(input.value, "15");
   assert.equal(app.read("state.clock.before"), 15);
 });
 
 test("the clock saves its on/off choice and only customized options", async () => {
-  const app = calendar(clockOn());
-  await app.reply([]);
+  const app = await withClock();
   app.clickSetting("clock", "clock-seconds");
   assert.equal(app.storage.get("clock"), JSON.stringify({ on: true, hours: "24", seconds: true }));
 });
 
 test("a clock setting that can't be saved puts the field back and keeps the old value", async () => {
-  const app = calendar(clockOn(), new Error("quota"));
-  await app.reply([]);
+  const app = await withClock([], {}, new Error("quota"));
   app.openSettings("clock");
   const input = app.findSetting("clock-soonAt");
-  input.value = "8";
-  input.listeners.change({ target: input });
+  changeInput(input, "8");
   assert.equal(input.value, "5");
   assert.equal(app.read("state.clock.soonAt"), 5);
   assert.match(app.get("toast").textContent, /Couldn't save clock settings/);
 });
 
 test("the clock turns off while the calendar shows weeks that leave today out, and returns with today", async () => {
-  const app = calendar(clockOn());
-  await app.reply([meeting("Sprint review", "2026-12-04T08:05:00", "2026-12-04T08:30:00")]);
+  const app = await withClock([meeting("Sprint review", "2026-12-04T08:05:00", "2026-12-04T08:30:00")]);
   assert.equal(clockText(app), "−5min");
   app.get("nextWeek").click();
   assert.equal(app.get("clock").hidden, false, "next week still keeps today loaded");
@@ -1327,37 +1303,32 @@ test("the clock turns off while the calendar shows weeks that leave today out, a
 
 test("a click acts on the meeting on screen even if another has just taken over the countdown", async () => {
   const running = meeting("Workshop", "2026-12-04T07:30:00", "2026-12-04T09:00:00", { webLink: "https://outlook.office.com/calendar/item/workshop" });
-  const app = calendar(clockOn({ after: "until" }));
-  await app.reply([running, nine]);
+  const app = await withClock([running, nine], { after: "until" });
   app.advance(49 * 60000 + 59000);
   app.tick();
-  assert.match(app.get("clock").children[0].children[1].textContent, /Workshop/);
+  assert.match(findClass(app.get("clock"), "clock-meta").textContent, /Workshop/);
   app.advance(2000); // Design review enters its ten-minute window before the next render
-  app.get("clock").children[0].click();
+  app.get("clock").querySelector("button").click();
   assert.equal(app.messages.at(-1).webLink, running.webLink);
 });
 
 test("the clock wakes on the minute, on the second only while seconds show, and not at all when off", async () => {
   // The clock aims 5 ms past a second or minute boundary; no other timer in the app ends in 5.
   const wakeups = (app) => [...app.timers.values()].map((t) => t.delay).filter((d) => d % 1000 === 5);
-  const off = calendar(clockOn({ on: false }));
-  await off.reply([nine]);
+  const off = await withClock([nine], { on: false });
   assert.deepEqual(wakeups(off), []);
   assert.equal(off.intervals.length, 1, "only the calendar's own minute timer");
 
-  const minutes = calendar(clockOn());
-  await minutes.reply([nine]);
+  const minutes = await withClock([nine]);
   assert.deepEqual(wakeups(minutes), [60005]);
   minutes.advance(30000);
   minutes.windowListeners.resize();
   assert.deepEqual(wakeups(minutes), [30005], "aligned to the next whole minute, one timer at a time");
 
-  const seconds = calendar(clockOn({ seconds: true }));
-  await seconds.reply([nine]);
+  const seconds = await withClock([nine], { seconds: true });
   assert.deepEqual(wakeups(seconds), [1005]);
 
-  const lastMinute = calendar(clockOn());
-  await lastMinute.reply([meeting("Standup", "2026-12-04T08:01:00", "2026-12-04T08:15:00")]);
+  const lastMinute = await withClock([meeting("Standup", "2026-12-04T08:01:00", "2026-12-04T08:15:00")]);
   assert.equal(clockText(lastMinute), "−1min");
   assert.deepEqual(wakeups(lastMinute), [1005], "seconds start as the last minute does");
   lastMinute.advance(1000);
@@ -1404,8 +1375,7 @@ test("tomorrow's cached invitation cannot replace a verified Join after a today-
 });
 
 test("Settings and the compact top bar stop clock wakeups and restore them when visible", async () => {
-  const app = calendar(clockOn({ seconds: true }));
-  await app.reply([nine]);
+  const app = await withClock([nine], { seconds: true });
   const ticking = () => [...app.timers.values()].some((t) => t.delay === 1005);
   assert.ok(ticking());
   app.openSettings("clock");
@@ -1423,8 +1393,7 @@ test("Settings and the compact top bar stop clock wakeups and restore them when 
 });
 
 test("a short top dock makes room for Up Next without changing the saved clock size", async () => {
-  const app = calendar(clockOn({ size: "large" }));
-  await app.reply([{ ...nine, start: "2026-12-04T08:03:00" }]);
+  const app = await withClock([{ ...nine, start: "2026-12-04T08:03:00" }], { size: "large" });
   app.setViewport(1280, 220);
   app.emit({ type: "dock", side: "top" });
   assert.match(app.get("clock").className, /compact/);
@@ -1439,8 +1408,7 @@ test("a short top dock makes room for Up Next without changing the saved clock s
 });
 
 test("a countdown shows sensitivity and dismisses its tooltip when the meeting starts", async () => {
-  const app = calendar(clockOn({ after: "off" }));
-  await app.reply([{ ...nine, start: "2026-12-04T08:00:01", sensitivity: "Private" }]);
+  const app = await withClock([{ ...nine, start: "2026-12-04T08:00:01", sensitivity: "Private" }], { after: "off" });
   const face = app.get("clock").querySelector("button");
   assert.ok(face.querySelector('[aria-label="Private"]'));
   assert.match(face.getAttribute("aria-label"), /Private/);

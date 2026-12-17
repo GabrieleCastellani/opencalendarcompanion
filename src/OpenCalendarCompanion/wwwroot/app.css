@@ -221,7 +221,7 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .up-next .when { color: var(--text-2); }
 
 /* ---------- clock: follows the theme by default; the LED style is the same dark display in every theme ---------- */
-:root, :root[data-theme="christmas"], .clock-panel:has(.clock.led) {
+:root, .clock-panel:has(.clock.led) {
   --clock-bg: #05070b; --clock-border: #1c2330; --clock-meta: #c8d0da;
   --clock-normal: #479ef5; --clock-soon: #ffb900; --clock-now: #ff4343;
 }
@@ -240,14 +240,12 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 }
 #disableClock:hover, #disableClock:focus-visible { opacity: 1; background: color-mix(in srgb, currentColor 12%, transparent); }
 #disableClock:focus-visible { outline-color: currentColor; }
-.clock { --clock-color: var(--clock-normal); }
 .clock-face {
   width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px;
   padding: 4px 12px 6px; border-radius: 12px; background: var(--clock-bg); color: var(--clock-color);
   border: 1px solid var(--clock-border); font-variant-numeric: tabular-nums;
 }
 button.clock-face:hover:not(:disabled) { background: color-mix(in srgb, var(--clock-color) 10%, var(--clock-bg)); }
-button.clock-face:active:not(:disabled) { transform: scale(.99); }
 button.clock-face:disabled { cursor: default; }
 button.clock-face:disabled .clock-meta { opacity: .7; }
 .clock-digits { display: flex; white-space: nowrap; align-items: baseline; gap: 6px; line-height: 1; }
@@ -271,19 +269,16 @@ button.clock-face:disabled .clock-meta { opacity: .7; }
   body:not(.dock-top) .clock.compact.counting .clock-face { flex-direction: column; gap: 2px; padding-inline: 10px; }
   body:not(.dock-top) .clock.large .clock-main { font-size: 46px; }
 }
-/* A pulse that never drops below legible and stops after ten beats: it draws the eye without flashing on and on.
-   Each stage has its own animation name because a browser restarts a finished animation only when its name
-   changes, and the digits stay the same element from Soon to Now. */
-.clock.flash .clock-digits { animation: clock-flash-normal 1s ease-in-out 10; }
-.clock.flash.stage-soon .clock-digits { animation-name: clock-flash-soon; }
-.clock.flash.stage-now .clock-digits { animation-name: clock-flash-now; }
+/* A different animation name restarts the ten pulses when the stage changes. */
+@media (prefers-reduced-motion: no-preference) {
+  button.clock-face:active:not(:disabled) { transform: scale(.99); }
+  .clock.flash .clock-digits { animation: clock-flash-normal 1s ease-in-out 10; }
+  .clock.flash.stage-soon .clock-digits { animation-name: clock-flash-soon; }
+  .clock.flash.stage-now .clock-digits { animation-name: clock-flash-now; }
+}
 @keyframes clock-flash-normal { 50% { opacity: .55; } }
 @keyframes clock-flash-soon { 50% { opacity: .55; } }
 @keyframes clock-flash-now { 50% { opacity: .55; } }
-@media (prefers-reduced-motion: reduce) {
-  .clock.flash .clock-digits, .clock.flash.stage-soon .clock-digits, .clock.flash.stage-now .clock-digits { animation: none; }
-  button.clock-face:active:not(:disabled) { transform: none; }
-}
 @media (forced-colors: active) { .clock-face { border-color: CanvasText; } }
 
 .status { z-index: 12; box-shadow: var(--tt-shadow); color: var(--text); }
