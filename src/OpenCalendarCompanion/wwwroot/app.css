@@ -220,32 +220,51 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .up-next .subject { overflow: hidden; text-overflow: ellipsis; }
 .up-next .when { color: var(--text-2); }
 
-/* ---------- clock: a dark display in every theme, so the chosen digit colors read the same in light and dark ---------- */
-.clock { margin: 0 16px 8px; --clock-color: #479ef5; }
+/* ---------- clock: follows the theme by default; the LED style is the same dark display in every theme ---------- */
+:root, :root[data-theme="christmas"], .clock.led {
+  --clock-bg: #05070b; --clock-border: #1c2330; --clock-meta: #c8d0da;
+  --clock-normal: #479ef5; --clock-soon: #ffb900; --clock-now: #ff4343;
+}
+/* On a light surface the dark theme's amber reads at under 2:1, so each stage has a darker light-theme shade. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="christmas"]) {
+    --clock-bg: var(--surface); --clock-border: var(--border); --clock-meta: var(--text-2);
+    --clock-normal: #0f6cbd; --clock-soon: #8a5100; --clock-now: #c50f1f;
+  }
+}
+.clock { margin: 0 16px 8px; --clock-color: var(--clock-normal); }
 .clock-face {
   width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px;
-  padding: 6px 12px 8px; border-radius: 12px; background: #05070b; color: var(--clock-color);
-  border: 1px solid #1c2330; font-variant-numeric: tabular-nums;
+  padding: 4px 12px 6px; border-radius: 12px; background: var(--clock-bg); color: var(--clock-color);
+  border: 1px solid var(--clock-border); font-variant-numeric: tabular-nums;
 }
-button.clock-face:hover:not(:disabled) { border-color: color-mix(in srgb, var(--clock-color) 45%, #1c2330); }
+button.clock-face:hover:not(:disabled) { background: color-mix(in srgb, var(--clock-color) 10%, var(--clock-bg)); }
+button.clock-face:active:not(:disabled) { transform: scale(.99); }
 button.clock-face:disabled { cursor: default; }
+button.clock-face:disabled .clock-meta { opacity: .7; }
 .clock-digits { display: flex; align-items: baseline; gap: 6px; line-height: 1; }
 .clock-main {
   font-family: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", sans-serif; font-stretch: condensed;
-  font-weight: 700; font-size: 64px; letter-spacing: -.01em;
+  font-weight: 700; font-size: 56px; letter-spacing: -.01em;
 }
 .clock-unit { font-size: 15px; font-weight: 600; }
 .clock-unit:empty { display: none; }
-.clock-meta { display: flex; gap: 8px; max-width: 100%; font-size: 12.5px; color: #c8d0da; white-space: nowrap; }
+.clock-meta { display: flex; align-items: center; gap: 8px; max-width: 100%; font-size: 12.5px; color: var(--clock-meta); white-space: nowrap; }
 .clock-time { flex: none; font-weight: 600; }
 .clock-subject { overflow: hidden; text-overflow: ellipsis; }
+.clock-join { flex: none; display: inline-flex; align-items: center; gap: 4px; font-weight: 600; color: var(--clock-color); }
+.clock-join svg { width: 14px; height: 14px; }
 .clock.compact .clock-face { flex-direction: row; justify-content: center; gap: 10px; padding: 4px 12px; border-radius: 8px; }
 .clock.compact .clock-main { font-size: 30px; }
-.clock.compact .clock-unit { font-size: 12px; }
+.clock.compact .clock-unit { font-size: 13px; opacity: .85; }
 .clock.compact .clock-meta { min-width: 0; }
-.clock.flash .clock-digits { animation: clock-flash 1s ease-in-out infinite; }
-@keyframes clock-flash { 50% { opacity: .2; } }
-@media (prefers-reduced-motion: reduce) { .clock.flash .clock-digits { animation: none; } }
+/* A pulse that never drops below legible and stops after ten beats: it draws the eye without flashing on and on. */
+.clock.flash .clock-digits { animation: clock-flash 1s ease-in-out 10; }
+@keyframes clock-flash { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) {
+  .clock.flash .clock-digits { animation: none; }
+  button.clock-face:active:not(:disabled) { transform: none; }
+}
 @media (forced-colors: active) { .clock-face { border-color: CanvasText; } }
 
 .status { z-index: 12; box-shadow: var(--tt-shadow); color: var(--text); }

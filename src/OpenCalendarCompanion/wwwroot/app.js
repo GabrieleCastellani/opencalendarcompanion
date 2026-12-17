@@ -193,14 +193,16 @@ function readJson(key, fallback) {
 }
 // The clock keeps its options in one saved object rather than a key each: they only make sense together,
 // and a value that no longer fits (an old choice, a hand-edited number) falls back on its own, not the lot.
+// An empty color means the theme's own shade for that stage (see --clock-* in app.css): one fixed color cannot
+// read well on both a light and a dark surface.
 const CLOCK_DEFAULTS = {
-  on: false, hours: "system", seconds: false, size: "large",
+  on: false, hours: "system", seconds: false, size: "compact", display: "theme",
   include: "organizer", before: 10, after: "since", afterMinutes: 5, countdownSeconds: false,
-  normalColor: "#479ef5", normalFlash: false,
-  soonAt: 5, soonColor: "#ffb900", soonFlash: false,
-  nowAt: 1, nowColor: "#ff4343", nowFlash: true,
+  normalColor: "", normalFlash: false,
+  soonAt: 5, soonColor: "", soonFlash: false,
+  nowAt: 1, nowColor: "", nowFlash: true,
 };
-const CLOCK_CHOICES = { hours: ["system", "12", "24"], size: ["large", "compact"],
+const CLOCK_CHOICES = { hours: ["system", "12", "24"], size: ["large", "compact"], display: ["theme", "led"],
   include: ["accepted", "organizer", "tentative"], after: ["off", "since", "until"] };
 const CLOCK_LIMITS = { before: [0, 60], afterMinutes: [1, 60], soonAt: [0, 60], nowAt: [0, 60] };
 function cleanClock(saved, base = CLOCK_DEFAULTS) {
@@ -215,7 +217,7 @@ function cleanClock(saved, base = CLOCK_DEFAULTS) {
       continue;
     }
     if (key.endsWith("Color")) {
-      if (/^#[0-9a-f]{6}$/i.test(v)) out[key] = v.toLowerCase();
+      if (/^(#[0-9a-f]{6})?$/i.test(v)) out[key] = v.toLowerCase();
       continue;
     }
     out[key] = v;
@@ -891,7 +893,8 @@ function renderClock() {
     const face = cd
       ? h("button", { class: "clock-face", type: "button", onclick: () => (cd.ev.joinUrl ? join(cd.ev) : openEvent(cd.ev)) },
         h("span", { class: "clock-digits" }, h("span", { class: "clock-main" }), h("span", { class: "clock-unit" })),
-        h("span", { class: "clock-meta" }, h("span", { class: "clock-time" }), h("span", { class: "clock-subject" }, cd.ev.subject)))
+        h("span", { class: "clock-meta" }, h("span", { class: "clock-time" }), h("span", { class: "clock-subject" }, cd.ev.subject),
+          cd.ev.joinUrl ? h("span", { class: "clock-join", "aria-hidden": "true" }, icon("video"), "Join") : null))
       : h("div", { class: "clock-face" },
         h("span", { class: "clock-digits" }, h("span", { class: "clock-main" }), h("span", { class: "clock-unit" })));
     if (cd) attachTooltip(face, cd.ev);
@@ -912,9 +915,10 @@ function renderClock() {
     setText(digits.children[1], time.period);
   }
   const stage = cd ? cd.stage : "normal";
-  const cls = ["clock", c.size, `stage-${stage}`, cd && "counting", cd && c[`${stage}Flash`] && "flash"].filter(Boolean).join(" ");
+  const cls = ["clock", c.size, c.display === "led" && "led", `stage-${stage}`, cd && "counting",
+    cd && c[`${stage}Flash`] && "flash"].filter(Boolean).join(" ");
   if (el.className !== cls) el.className = cls;
-  el.style.setProperty("--clock-color", c[`${stage}Color`]);
+  el.style.setProperty("--clock-color", c[`${stage}Color`] || `var(--clock-${stage})`);
   el.hidden = false;
 }
 
@@ -1298,12 +1302,18 @@ function renderSettings(focusKey = null) {
     h("label", { class: "exp-row" + (extraCls ? " " + extraCls : "") },
       h("span", { class: "exp-row-text" }, h("span", null, label), h("span", { class: "exp-hint" }, hint)),
       h("span", { class: "exp-ctl" }, numberInput(key, label), h("span", { class: "exp-hint" }, "min")));
+  // A stage without a color of its own shows the theme's shade, read back from the clock so the picker starts there.
+  const shade = (stage) => {
+    const v = String(getComputedStyle($("clock")).getPropertyValue(`--clock-${stage}`) || "").trim();
+    return /^#[0-9a-f]{6}$/i.test(v) ? v.toLowerCase() : { normal: "#479ef5", soon: "#ffb900", now: "#ff4343" }[stage];
+  };
   const stageRows = (stage, label, hint) => [
     h("div", { class: "exp-row" },
-      h("span", { class: "exp-row-text" }, h("span", null, label), h("span", { class: "exp-hint" }, hint)),
+      h("span", { class: "exp-row-text" }, h("span", null, label),
+        h("span", { class: "exp-hint" }, `${hint} · ${c[`${stage}Color`] ? "Custom color" : "Theme color"}`)),
       h("span", { class: "exp-ctl" },
         stage === "normal" ? null : [numberInput(`${stage}At`, `${label} from, minutes`), h("span", { class: "exp-hint" }, "min")],
-        h("input", { class: "color-input", type: "color", value: c[`${stage}Color`], "data-setting": `clock-${stage}Color`,
+        h("input", { class: "color-input", type: "color", value: c[`${stage}Color`] || shade(stage), "data-setting": `clock-${stage}Color`,
           "aria-label": `${label} color`, onchange: (e) => setClock({ [`${stage}Color`]: e.target.value }, e.target) }))),
     switchRow(`clock-${stage}Flash`, "Flash", null, c[`${stage}Flash`], () => toggleClock(`${stage}Flash`), "nested"),
   ];
@@ -1319,6 +1329,8 @@ function renderSettings(focusKey = null) {
       switchRow("clock-seconds", "Show seconds", null, c.seconds, () => toggleClock("seconds"), "nested"),
       segRow("clock-size", "Size", null, [["compact", "Compact"], ["large", "Large"]], c.size,
         (v) => setClock({ size: v }), "nested"),
+      segRow("clock-display", "Style", c.display === "led" ? "Dark display in every theme" : "Light or dark, like the app",
+        [["theme", "Match theme"], ["led", "LED"]], c.display, (v) => setClock({ display: v }), "nested"),
       h("div", { class: "exp-block compact-bottom" }, h("span", { class: "exp-block-label" }, "Meeting countdown")),
       segRow("clock-include", "Meetings", includeHints[c.include],
         [["accepted", "Accepted"], ["organizer", "+ Mine"], ["tentative", "+ Tentative"]], c.include,
@@ -1330,7 +1342,7 @@ function renderSettings(focusKey = null) {
       switchRow("clock-countdownSeconds", "Always show seconds", "Otherwise only in the last minute",
         c.countdownSeconds, () => toggleClock("countdownSeconds")),
       h("div", { class: "exp-block compact-bottom" }, h("span", { class: "exp-block-label" }, "Colors & flashing")),
-      stageRows("normal", "Plenty of time", "Before the other stages"),
+      stageRows("normal", "Normal", "Before the other stages"),
       stageRows("soon", "Soon", `From ${c.soonAt} min to go`),
       stageRows("now", "Now", c.after === "since" ? `From ${c.nowAt} min to go, and once started` : `From ${c.nowAt} min to go`),
       h("button", { class: "exp-row interactive", type: "button", "data-setting": "clock-reset", onclick: resetClockStages },

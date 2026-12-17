@@ -1149,7 +1149,7 @@ test("saved clock settings that no longer fit fall back one by one", async () =>
   const clock = app.read("state.clock");
   assert.equal(clock.before, 60);
   assert.equal(clock.after, "since");
-  assert.equal(clock.nowColor, "#ff4343");
+  assert.equal(clock.nowColor, "", "an unreadable color falls back to the theme's shade");
   assert.equal(clock.soonColor, "#abcdef");
 });
 
@@ -1167,4 +1167,23 @@ test("numbers save quietly, clamped, without rebuilding Settings under the point
 
   app.clickSetting("clock", "clock-reset");
   assert.equal(JSON.parse(app.storage.get("clock")).before, 60, "reset touches only colors and flashing");
+});
+
+test("the clock follows the theme unless LED is chosen, and a custom color wins over the theme's shade", async () => {
+  const colors = [];
+  const app = calendar(clockOn({ after: "until" }));
+  app.get("clock").style.setProperty = (name, value) => colors.push([name, value]);
+  await app.reply([{ ...nine, joinUrl: "https://teams.microsoft.com/l/meetup-join/nine" }]);
+  assert.doesNotMatch(app.get("clock").className, /\bled\b/);
+  assert.deepEqual(colors.at(-1), ["--clock-color", "var(--clock-normal)"]);
+
+  app.advance(55 * 60000);
+  app.tick();
+  assert.match(app.get("clock").children[0].children[1].textContent, /Design review.*Join/);
+
+  const led = calendar(clockOn({ display: "led", normalColor: "#123456" }));
+  led.get("clock").style.setProperty = (name, value) => colors.push([name, value]);
+  await led.reply([]);
+  assert.match(led.get("clock").className, /\bled\b/);
+  assert.deepEqual(colors.at(-1), ["--clock-color", "#123456"]);
 });
