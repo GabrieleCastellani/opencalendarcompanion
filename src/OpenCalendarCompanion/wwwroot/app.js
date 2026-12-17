@@ -881,8 +881,15 @@ function clockTime(d) {
 
 const setText = (el, text) => { if (el && el.textContent !== text) el.textContent = text; };
 
+// The meeting under the clock right now. A refresh replaces every event object, and an old one fails the
+// Join check, so a click looks the meeting up again rather than keeping the one the face was built for.
+function clockClick() {
+  const cd = countdown();
+  if (cd) cd.ev.joinUrl ? join(cd.ev) : openEvent(cd.ev);
+}
+
 // Runs every second, so it rebuilds the face only when what it shows changes (the clock, or another
-// meeting or phase) and otherwise just updates its text; that keeps hover and keyboard focus in place.
+// meeting or phase) and otherwise just updates it in place; that keeps hover and keyboard focus there.
 function renderClock() {
   const el = $("clock"), c = state.clock;
   if (!c.on) { el.hidden = true; state.clockKey = ""; return; }
@@ -891,13 +898,12 @@ function renderClock() {
   if (key !== state.clockKey) {
     state.clockKey = key;
     const face = cd
-      ? h("button", { class: "clock-face", type: "button", onclick: () => (cd.ev.joinUrl ? join(cd.ev) : openEvent(cd.ev)) },
+      ? h("button", { class: "clock-face", type: "button", onclick: clockClick },
         h("span", { class: "clock-digits" }, h("span", { class: "clock-main" }), h("span", { class: "clock-unit" })),
-        h("span", { class: "clock-meta" }, h("span", { class: "clock-time" }), h("span", { class: "clock-subject" }, cd.ev.subject),
-          cd.ev.joinUrl ? h("span", { class: "clock-join", "aria-hidden": "true" }, icon("video"), "Join") : null))
+        h("span", { class: "clock-meta" }, h("span", { class: "clock-time" }), h("span", { class: "clock-subject" }),
+          h("span", { class: "clock-join", "aria-hidden": "true" }, icon("video"), "Join")))
       : h("div", { class: "clock-face" },
         h("span", { class: "clock-digits" }, h("span", { class: "clock-main" }), h("span", { class: "clock-unit" })));
-    if (cd) attachTooltip(face, cd.ev);
     el.replaceChildren(face);
   }
   const face = el.children[0], [digits, meta] = face.children;
@@ -907,6 +913,10 @@ function renderClock() {
     setText(digits.children[0], text.digits);
     setText(digits.children[1], text.unit);
     setText(meta.children[0], time.period ? `${time.digits} ${time.period}` : time.digits);
+    // Subject, link and tooltip come from the latest refresh, which can change them without moving the meeting.
+    setText(meta.children[1], cd.ev.subject);
+    meta.children[2].hidden = !cd.ev.joinUrl;
+    attachTooltip(face, cd.ev);
     face.disabled = !!cd.ev.joinUrl && !canJoin(cd.ev);
     const when = { before: "starts in", since: "started", until: "ends in" }[cd.phase];
     face.setAttribute("aria-label", `${cd.ev.joinUrl ? "Join" : "Open"} ${cd.ev.subject}, ${when} ${text.digits.replace(/^[−+]/, "")} ${text.unit}`.trim());
@@ -1105,17 +1115,26 @@ function toggleCalendar(id) {
 }
 
 // Numbers and colors come from inputs that already show what was typed, so those save quietly instead of
-// rebuilding Settings under the pointer; a value out of range is put back into its input as it was saved.
+// rebuilding Settings under the pointer; the input is then put back to what was actually kept, whether the
+// value was out of range or could not be saved at all. Only values that differ from the defaults are saved,
+// so a default changed in a later version still reaches everyone who never picked that option.
 function setClock(patch, input = null) {
   const next = cleanClock({ ...state.clock, ...patch }, state.clock);
-  try { localStorage.setItem("clock", JSON.stringify(next)); }
-  catch (err) { console.error(err); toast("Couldn't save clock settings."); return; }
+  const key = Object.keys(patch)[0];
+  const changed = Object.fromEntries(Object.entries(next).filter(([k, v]) => v !== CLOCK_DEFAULTS[k]));
+  try { localStorage.setItem("clock", JSON.stringify(changed)); }
+  catch (err) {
+    console.error(err);
+    toast("Couldn't save clock settings.");
+    // A color still on the theme's shade has no value of its own; the picker was drawn with that shade.
+    if (input) input.value = state.clock[key] === "" ? input.defaultValue : String(state.clock[key]);
+    return;
+  }
   state.clock = next;
   state.clockKey = "";
   renderClock();
   renderUpNext();
   if (input) {
-    const key = Object.keys(patch)[0];
     input.value = String(next[key]);
     const sub = $("settingsView")?.querySelector?.('[data-exp="clock"]')?.querySelector?.(".exp-sub");
     if (sub) sub.textContent = clockSummary();
@@ -1297,7 +1316,8 @@ function renderSettings(focusKey = null) {
   const numberInput = (key, label) => h("input", { class: "num-input", type: "number", inputmode: "numeric",
     min: String(CLOCK_LIMITS[key][0]), max: String(CLOCK_LIMITS[key][1]), step: "1", value: String(c[key]),
     "data-setting": `clock-${key}`, "aria-label": label,
-    onchange: (e) => setClock({ [key]: Number(e.target.value) }, e.target) });
+    // An emptied field is no number at all, not zero, so it keeps the saved value rather than turning the stage off.
+    onchange: (e) => setClock({ [key]: e.target.value.trim() === "" ? NaN : Number(e.target.value) }, e.target) });
   const numberRow = (key, label, hint, extraCls = "") =>
     h("label", { class: "exp-row" + (extraCls ? " " + extraCls : "") },
       h("span", { class: "exp-row-text" }, h("span", null, label), h("span", { class: "exp-hint" }, hint)),

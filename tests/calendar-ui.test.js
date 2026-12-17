@@ -1187,3 +1187,51 @@ test("the clock follows the theme unless LED is chosen, and a custom color wins 
   assert.match(led.get("clock").className, /\bled\b/);
   assert.deepEqual(colors.at(-1), ["--clock-color", "#123456"]);
 });
+
+test("after a refresh the countdown joins the refreshed meeting and shows its new subject and link", async () => {
+  const soon = meeting("Sprint review", "2026-12-04T08:05:00", "2026-12-04T08:30:00");
+  const app = calendar(clockOn());
+  await app.reply([soon]);
+  const face = app.get("clock").children[0];
+  assert.equal(face.children[1].children[2].hidden, true);
+
+  app.emit({ type: "refresh" });
+  await app.reply([{ ...soon, subject: "Sprint review (moved room)", joinUrl: "https://teams.microsoft.com/l/meetup-join/sprint" }]);
+  assert.equal(app.get("clock").children[0], face, "same meeting and phase keep the same face");
+  assert.match(face.children[1].textContent, /moved room/);
+  assert.equal(face.children[1].children[2].hidden, false);
+
+  face.click();
+  assert.equal(app.messages.at(-1).type, "join");
+  assert.equal(app.messages.at(-1).url, "https://teams.microsoft.com/l/meetup-join/sprint");
+});
+
+test("an emptied minutes field keeps the saved value instead of turning the countdown off", async () => {
+  const app = calendar(clockOn({ before: 15 }));
+  await app.reply([]);
+  app.openSettings("clock");
+  const input = app.findSetting("clock-before");
+  input.value = "";
+  input.listeners.change({ target: input });
+  assert.equal(input.value, "15");
+  assert.equal(app.read("state.clock.before"), 15);
+});
+
+test("only settings that differ from the defaults are saved", async () => {
+  const app = calendar(clockOn());
+  await app.reply([]);
+  app.clickSetting("clock", "clock-seconds");
+  assert.equal(app.storage.get("clock"), JSON.stringify({ on: true, hours: "24", seconds: true }));
+});
+
+test("a clock setting that can't be saved puts the field back and keeps the old value", async () => {
+  const app = calendar(clockOn(), new Error("quota"));
+  await app.reply([]);
+  app.openSettings("clock");
+  const input = app.findSetting("clock-soonAt");
+  input.value = "8";
+  input.listeners.change({ target: input });
+  assert.equal(input.value, "5");
+  assert.equal(app.read("state.clock.soonAt"), 5);
+  assert.match(app.get("toast").textContent, /Couldn't save clock settings/);
+});

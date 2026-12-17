@@ -258,11 +258,17 @@ button.clock-face:disabled .clock-meta { opacity: .7; }
 .clock.compact .clock-main { font-size: 30px; }
 .clock.compact .clock-unit { font-size: 13px; opacity: .85; }
 .clock.compact .clock-meta { min-width: 0; }
-/* A pulse that never drops below legible and stops after ten beats: it draws the eye without flashing on and on. */
-.clock.flash .clock-digits { animation: clock-flash 1s ease-in-out 10; }
-@keyframes clock-flash { 50% { opacity: .55; } }
+/* A pulse that never drops below legible and stops after ten beats: it draws the eye without flashing on and on.
+   Each stage has its own animation name because a browser restarts a finished animation only when its name
+   changes, and the digits stay the same element from Soon to Now. */
+.clock.flash .clock-digits { animation: clock-flash-normal 1s ease-in-out 10; }
+.clock.flash.stage-soon .clock-digits { animation-name: clock-flash-soon; }
+.clock.flash.stage-now .clock-digits { animation-name: clock-flash-now; }
+@keyframes clock-flash-normal { 50% { opacity: .55; } }
+@keyframes clock-flash-soon { 50% { opacity: .55; } }
+@keyframes clock-flash-now { 50% { opacity: .55; } }
 @media (prefers-reduced-motion: reduce) {
-  .clock.flash .clock-digits { animation: none; }
+  .clock.flash .clock-digits, .clock.flash.stage-soon .clock-digits, .clock.flash.stage-now .clock-digits { animation: none; }
   button.clock-face:active:not(:disabled) { transform: none; }
 }
 @media (forced-colors: active) { .clock-face { border-color: CanvasText; } }
