@@ -220,6 +220,34 @@ main { position: relative; flex: 1; min-height: 0; display: flex; flex-direction
 .up-next .subject { overflow: hidden; text-overflow: ellipsis; }
 .up-next .when { color: var(--text-2); }
 
+/* ---------- clock: a dark display in every theme, so the chosen digit colors read the same in light and dark ---------- */
+.clock { margin: 0 16px 8px; --clock-color: #479ef5; }
+.clock-face {
+  width: 100%; display: flex; flex-direction: column; align-items: center; gap: 2px;
+  padding: 6px 12px 8px; border-radius: 12px; background: #05070b; color: var(--clock-color);
+  border: 1px solid #1c2330; font-variant-numeric: tabular-nums;
+}
+button.clock-face:hover:not(:disabled) { border-color: color-mix(in srgb, var(--clock-color) 45%, #1c2330); }
+button.clock-face:disabled { cursor: default; }
+.clock-digits { display: flex; align-items: baseline; gap: 6px; line-height: 1; }
+.clock-main {
+  font-family: Bahnschrift, "Segoe UI Variable Display", "Segoe UI", sans-serif; font-stretch: condensed;
+  font-weight: 700; font-size: 64px; letter-spacing: -.01em;
+}
+.clock-unit { font-size: 15px; font-weight: 600; }
+.clock-unit:empty { display: none; }
+.clock-meta { display: flex; gap: 8px; max-width: 100%; font-size: 12.5px; color: #c8d0da; white-space: nowrap; }
+.clock-time { flex: none; font-weight: 600; }
+.clock-subject { overflow: hidden; text-overflow: ellipsis; }
+.clock.compact .clock-face { flex-direction: row; justify-content: center; gap: 10px; padding: 4px 12px; border-radius: 8px; }
+.clock.compact .clock-main { font-size: 30px; }
+.clock.compact .clock-unit { font-size: 12px; }
+.clock.compact .clock-meta { min-width: 0; }
+.clock.flash .clock-digits { animation: clock-flash 1s ease-in-out infinite; }
+@keyframes clock-flash { 50% { opacity: .2; } }
+@media (prefers-reduced-motion: reduce) { .clock.flash .clock-digits { animation: none; } }
+@media (forced-colors: active) { .clock-face { border-color: CanvasText; } }
+
 .status { z-index: 12; box-shadow: var(--tt-shadow); color: var(--text); }
 .up-next:not([hidden]) + .status { bottom: 60px; }
 .status.is-error {
@@ -307,6 +335,7 @@ body.settings-open .search,
 body.settings-open .toolbar,
 body.settings-open .month-picker,
 body.settings-open .week-number,
+body.settings-open .clock,
 body.settings-open .week,
 body.settings-open main,
 body.settings-open #upNext { display: none; }
@@ -373,6 +402,13 @@ body.settings-open .status {
 .exp-block-label { font-size: 12px; font-weight: 600; color: var(--text-2); }
 .exp-row.after-label { border-top: 0; padding-top: 4px; }
 .week-seg { width: 136px; flex: none; }
+.clock-seg { flex: none; }
+.exp-ctl { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.num-input {
+  width: 52px; height: 28px; padding: 0 6px; border-radius: 6px; font: inherit; font-size: 13px; text-align: right;
+  color: var(--text); background: var(--grid-bg); border: 1px solid var(--border);
+}
+.color-input { width: 32px; height: 28px; padding: 2px; border-radius: 6px; background: var(--grid-bg); border: 1px solid var(--border); cursor: pointer; }
 
 .dock-diagram-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
 .dock-diag-btn {
@@ -461,8 +497,8 @@ body.settings-open .status {
 :root { --hour-w: 120px; }
 body.dock-top {
   display: grid; grid-template-columns: auto 236px 32px 32px minmax(0, 1fr);
-  grid-template-rows: auto auto auto auto minmax(0, 1fr); column-gap: 4px;
-  grid-template-areas: "title search dock more main" "toolbar toolbar toolbar toolbar main"
+  grid-template-rows: auto auto auto auto auto minmax(0, 1fr); column-gap: 4px;
+  grid-template-areas: "title search dock more main" "toolbar toolbar toolbar toolbar main" "clock clock clock clock main"
     "wn wn wn wn main" "week week week week main" "upnext upnext upnext upnext main";
 }
 body.dock-top > * { min-width: 0; }
@@ -477,6 +513,7 @@ body.dock-top > * { min-width: 0; }
 .dock-top .toolbar { grid-area: toolbar; padding: 2px 8px 2px 16px; gap: 6px; }
 .dock-top .date-heading { font-size: 15px; }
 .dock-top .week-number { grid-area: wn; padding: 0 16px; }
+.dock-top .clock { grid-area: clock; margin: 2px 8px 4px 16px; }
 .dock-top .week { grid-area: week; border-bottom: 0; padding: 0 4px 4px; }
 .dock-top .day { gap: 1px; padding: 0; }
 .dock-top .day .dow { font-size: 12px; }
@@ -516,7 +553,7 @@ body.dock-top.top-mini {
 .top-mini .title { padding: 0 0 0 12px; align-self: center; }
 .top-mini #dock, .top-mini #more { margin: 0; width: 28px; height: 28px; }
 .top-mini #more { margin-right: 6px; }
-.top-mini .search, .top-mini .week, .top-mini .week-number, .top-mini .up-next, .top-mini .all-day,
+.top-mini .search, .top-mini .week, .top-mini .week-number, .top-mini .up-next, .top-mini .all-day, .top-mini .clock,
 .top-mini #viewBtn, .top-mini #newEvent { display: none; }
 .top-mini .toolbar { padding: 0 2px 0 6px; align-self: center; }
 .top-mini .date-heading { font-size: 14px; white-space: nowrap; }

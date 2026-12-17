@@ -174,6 +174,7 @@ const ICONS = {
   sliders: "M3 5.5a.5.5 0 0 1 .5-.5h3.1a2 2 0 0 1 3.8 0h6.1a.5.5 0 0 1 0 1h-6.1a2 2 0 0 1-3.8 0H3.5a.5.5 0 0 1-.5-.5Zm0 4.5a.5.5 0 0 1 .5-.5h8.1a2 2 0 0 1 3.8 0h1.1a.5.5 0 0 1 0 1h-1.1a2 2 0 0 1-3.8 0H3.5a.5.5 0 0 1-.5-.5Zm.5 4a.5.5 0 0 0 0 1h2.1a2 2 0 0 0 3.8 0h7.1a.5.5 0 0 0 0-1H9.4a2 2 0 0 0-3.8 0H3.5Z",
   palette: "M10 2a8 8 0 1 0 0 16 1.5 1.5 0 0 0 1.4-2.05 1.5 1.5 0 0 1 1.4-2.05h1.7A3.5 3.5 0 0 0 18 10.4C18 5.76 14.42 2 10 2ZM6.5 9a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm2-3a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm3.5 0a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm2.5 3a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z",
   check: "M15.85 5.65a.5.5 0 0 1 0 .7l-7.25 7.25a.5.5 0 0 1-.7 0L4.15 9.85a.5.5 0 1 1 .7-.7l3.4 3.4 6.9-6.9a.5.5 0 0 1 .7 0Z",
+  clock: "M10 2a8 8 0 1 0 0 16 8 8 0 0 0 0-16Zm0 1a7 7 0 1 1 0 14 7 7 0 0 1 0-14ZM9.5 5.5a.5.5 0 0 1 1 0V10h2.5a.5.5 0 0 1 0 1h-3a.5.5 0 0 1-.5-.5v-5Z",
 };
 function icon(name, cls) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -190,6 +191,41 @@ const $ = (id) => document.getElementById(id);
 function readJson(key, fallback) {
   try { const v = JSON.parse(localStorage.getItem(key)); return Array.isArray(v) ? v : fallback; } catch { return fallback; }
 }
+// The clock keeps its options in one saved object rather than a key each: they only make sense together,
+// and a value that no longer fits (an old choice, a hand-edited number) falls back on its own, not the lot.
+const CLOCK_DEFAULTS = {
+  on: false, hours: "system", seconds: false, size: "large",
+  include: "organizer", before: 10, after: "since", afterMinutes: 5, countdownSeconds: false,
+  normalColor: "#479ef5", normalFlash: false,
+  soonAt: 5, soonColor: "#ffb900", soonFlash: false,
+  nowAt: 1, nowColor: "#ff4343", nowFlash: true,
+};
+const CLOCK_CHOICES = { hours: ["system", "12", "24"], size: ["large", "compact"],
+  include: ["accepted", "organizer", "tentative"], after: ["off", "since", "until"] };
+const CLOCK_LIMITS = { before: [0, 60], afterMinutes: [1, 60], soonAt: [0, 60], nowAt: [0, 60] };
+function cleanClock(saved, base = CLOCK_DEFAULTS) {
+  const out = { ...base };
+  if (!saved || typeof saved !== "object") return out;
+  for (const [key, fallback] of Object.entries(CLOCK_DEFAULTS)) {
+    const v = saved[key];
+    if (typeof v !== typeof fallback) continue;
+    if (CLOCK_CHOICES[key] && !CLOCK_CHOICES[key].includes(v)) continue;
+    if (CLOCK_LIMITS[key]) {
+      if (Number.isFinite(v)) out[key] = Math.min(CLOCK_LIMITS[key][1], Math.max(CLOCK_LIMITS[key][0], Math.round(v)));
+      continue;
+    }
+    if (key.endsWith("Color")) {
+      if (/^#[0-9a-f]{6}$/i.test(v)) out[key] = v.toLowerCase();
+      continue;
+    }
+    out[key] = v;
+  }
+  return out;
+}
+function readClock() {
+  try { return cleanClock(JSON.parse(localStorage.getItem("clock"))); } catch { return cleanClock(null); }
+}
+
 const weekStartsMonday = localStorage.getItem("weekStartsMonday") === "true";
 const state = {
   selected: startOfDay(new Date()),
@@ -203,6 +239,8 @@ const state = {
   showAllDay: localStorage.getItem("showAllDay") !== "false",
   showFocusTime: localStorage.getItem("showFocusTime") !== "false",
   showWeekends: localStorage.getItem("showWeekends") !== "false",
+  clock: readClock(),
+  clockKey: "",         // what the clock face was built for: "clock", or the counted meeting and phase
   range: null,          // { start, end } currently loaded
   verifiedRange: null,  // portion of the loaded range refreshed most recently
   events: [],
@@ -420,6 +458,7 @@ function render(scroll) {
   if (state.query) renderSearch();
   else if (state.view === "agenda" && !state.mini) renderAgenda(scroll);
   else renderDay(scroll);
+  renderClock();
   renderUpNext();
 }
 
@@ -761,7 +800,8 @@ function duration(ms) {
 }
 
 function renderUpNext() {
-  const el = $("upNext"), ev = state.query ? null : upcoming();
+  // While the clock counts down to a meeting it already names it and joins it, so Up Next steps aside.
+  const el = $("upNext"), ev = state.query || countdown() ? null : upcoming();
   if (!ev || ev.s - new Date() > 4 * 3600000) { el.hidden = true; return; }
   const started = ev.s <= new Date();
   el.replaceChildren(h("span", { class: "label" }, started ? "Now" : "Up next"),
@@ -771,6 +811,110 @@ function renderUpNext() {
   el.disabled = !!ev.joinUrl && !canJoin(ev);
   el.setAttribute("aria-label", `${ev.joinUrl ? "Join" : "Open"} ${ev.subject}`);
   attachTooltip(el, ev);
+  el.hidden = false;
+}
+
+// ---------- clock & meeting countdown ----------
+const TENTATIVE = ["TentativelyAccepted", "NotResponded"];
+// Accepted meetings always count. Meetings you organize, and ones you have not committed to, count only
+// when the clock's settings say so; Viva Insights blocks are reminders to yourself, never meetings.
+function countsForClock(ev) {
+  if (!isEventVisible(ev) || ev.isAllDay || ev.isCancelled || ev.response === "Declined" || ev.showAs === "Free" ||
+      isInsightsBlock(ev)) return false;
+  const include = state.clock.include;
+  if (ev.isOrganizer) return include !== "accepted";
+  if (ev.response === "Accepted") return true;
+  return include === "tentative" && (TENTATIVE.includes(ev.response) || ev.showAs === "Tentative");
+}
+
+// What the clock counts toward right now: { ev, phase: "before" | "since" | "until", ms, stage }, or null
+// for the plain clock. A meeting about to start wins over one already running, so back-to-back meetings
+// point at the one you still have to get to.
+function countdown(now = new Date()) {
+  const c = state.clock;
+  if (!c.on) return null;
+  const stage = (ms) => ms <= c.nowAt * 60000 ? "now" : ms <= c.soonAt * 60000 ? "soon" : "normal";
+  const list = state.events.filter(countsForClock);
+  if (c.before > 0) {
+    const next = list.filter((ev) => ev.s > now && ev.s - now <= c.before * 60000).sort((a, b) => a.s - b.s)[0];
+    if (next) return { ev: next, phase: "before", ms: next.s - now, stage: stage(next.s - now) };
+  }
+  if (c.after === "off") return null;
+  const span = c.after === "since" ? c.afterMinutes * 60000 : Infinity;
+  const running = list.filter((ev) => ev.s <= now && ev.e > now && now - ev.s < span).sort((a, b) => b.s - a.s)[0];
+  if (!running) return null;
+  // Once a meeting has started you are late for it, whatever the thresholds say; time left to its end
+  // follows the same thresholds as time left to a start.
+  return c.after === "since"
+    ? { ev: running, phase: "since", ms: now - running.s, stage: "now" }
+    : { ev: running, phase: "until", ms: running.e - now, stage: stage(running.e - now) };
+}
+
+// Whole minutes until the last one, then minutes and seconds. Time to go rounds up and time since rounds
+// down, so the count never reads 0 while there is still a minute to go.
+function countdownText(cd) {
+  const up = cd.phase !== "since";
+  const sign = { before: "−", since: "+", until: "" }[cd.phase];
+  if (state.clock.countdownSeconds || cd.ms < 60000) {
+    const s = up ? Math.ceil(cd.ms / 1000) : Math.floor(cd.ms / 1000);
+    return { digits: `${sign}${Math.floor(s / 60)}:${pad(s % 60)}`, unit: cd.phase === "until" ? "left" : "" };
+  }
+  const m = up ? Math.ceil(cd.ms / 60000) : Math.floor(cd.ms / 60000);
+  return { digits: `${sign}${m}`, unit: cd.phase === "until" ? "min left" : "min" };
+}
+
+let clockFmt = null, clockFmtKey = "";
+// The time in big digits with any AM/PM set apart, so the period can sit small beside them.
+function clockTime(d) {
+  const { hours, seconds } = state.clock, key = `${hours}|${seconds}`;
+  if (key !== clockFmtKey) {
+    clockFmt = fmt({ hour: "numeric", minute: "2-digit", second: seconds ? "2-digit" : undefined,
+      hour12: hours === "system" ? undefined : hours === "12" });
+    clockFmtKey = key;
+  }
+  const parts = clockFmt.formatToParts(d);
+  return { digits: parts.filter((p) => p.type !== "dayPeriod").map((p) => p.value).join("").trim(),
+    period: parts.find((p) => p.type === "dayPeriod")?.value || "" };
+}
+
+const setText = (el, text) => { if (el && el.textContent !== text) el.textContent = text; };
+
+// Runs every second, so it rebuilds the face only when what it shows changes (the clock, or another
+// meeting or phase) and otherwise just updates its text; that keeps hover and keyboard focus in place.
+function renderClock() {
+  const el = $("clock"), c = state.clock;
+  if (!c.on) { el.hidden = true; state.clockKey = ""; return; }
+  const now = new Date(), cd = countdown(now);
+  const key = cd ? `${cd.ev.id}|${cd.ev.start}|${cd.phase}` : "clock";
+  if (key !== state.clockKey) {
+    state.clockKey = key;
+    const face = cd
+      ? h("button", { class: "clock-face", type: "button", onclick: () => (cd.ev.joinUrl ? join(cd.ev) : openEvent(cd.ev)) },
+        h("span", { class: "clock-digits" }, h("span", { class: "clock-main" }), h("span", { class: "clock-unit" })),
+        h("span", { class: "clock-meta" }, h("span", { class: "clock-time" }), h("span", { class: "clock-subject" }, cd.ev.subject)))
+      : h("div", { class: "clock-face" },
+        h("span", { class: "clock-digits" }, h("span", { class: "clock-main" }), h("span", { class: "clock-unit" })));
+    if (cd) attachTooltip(face, cd.ev);
+    el.replaceChildren(face);
+  }
+  const face = el.children[0], [digits, meta] = face.children;
+  const time = clockTime(now);
+  if (cd) {
+    const text = countdownText(cd);
+    setText(digits.children[0], text.digits);
+    setText(digits.children[1], text.unit);
+    setText(meta.children[0], time.period ? `${time.digits} ${time.period}` : time.digits);
+    face.disabled = !!cd.ev.joinUrl && !canJoin(cd.ev);
+    const when = { before: "starts in", since: "started", until: "ends in" }[cd.phase];
+    face.setAttribute("aria-label", `${cd.ev.joinUrl ? "Join" : "Open"} ${cd.ev.subject}, ${when} ${text.digits.replace(/^[−+]/, "")} ${text.unit}`.trim());
+  } else {
+    setText(digits.children[0], time.digits);
+    setText(digits.children[1], time.period);
+  }
+  const stage = cd ? cd.stage : "normal";
+  const cls = ["clock", c.size, `stage-${stage}`, cd && "counting", cd && c[`${stage}Flash`] && "flash"].filter(Boolean).join(" ");
+  if (el.className !== cls) el.className = cls;
+  el.style.setProperty("--clock-color", c[`${stage}Color`]);
   el.hidden = false;
 }
 
@@ -956,6 +1100,27 @@ function toggleCalendar(id) {
   ensure(true);
 }
 
+// Numbers and colors come from inputs that already show what was typed, so those save quietly instead of
+// rebuilding Settings under the pointer; a value out of range is put back into its input as it was saved.
+function setClock(patch, input = null) {
+  const next = cleanClock({ ...state.clock, ...patch }, state.clock);
+  try { localStorage.setItem("clock", JSON.stringify(next)); }
+  catch (err) { console.error(err); toast("Couldn't save clock settings."); return; }
+  state.clock = next;
+  state.clockKey = "";
+  renderClock();
+  renderUpNext();
+  if (input) {
+    const key = Object.keys(patch)[0];
+    input.value = String(next[key]);
+    const sub = $("settingsView")?.querySelector?.('[data-exp="clock"]')?.querySelector?.(".exp-sub");
+    if (sub) sub.textContent = clockSummary();
+  } else if (state.settingsOpen) renderSettings();
+}
+const toggleClock = (key) => setClock({ [key]: !state.clock[key] });
+const CLOCK_STAGE_KEYS = ["normalColor", "normalFlash", "soonAt", "soonColor", "soonFlash", "nowAt", "nowColor", "nowFlash"];
+const resetClockStages = () => setClock(Object.fromEntries(CLOCK_STAGE_KEYS.map((k) => [k, CLOCK_DEFAULTS[k]])));
+
 const setDock = (side, autoHide = state.dock.autoHide) => send({ type: "dock", side, autoHide });
 const setDockCompact = (on) => send({ type: "dockCompact", on });
 const setTheme = (theme) => send({ type: "theme", theme });
@@ -986,6 +1151,16 @@ function displaySummary() {
   if (state.showFocusTime) parts.push("Focus");
   parts.push(state.showWeekends ? (state.weekStartsMonday ? "Mon–Sun" : "Sun–Sat") : "Mon–Fri");
   if (state.showWeekNumbers) parts.push("ISO weeks");
+  return parts.join(" · ");
+}
+function clockSummary() {
+  const c = state.clock;
+  if (!c.on) return "Off";
+  const parts = [{ system: "Windows time format", 12: "12-hour", 24: "24-hour" }[c.hours]];
+  if (c.before) parts.push(`${c.before} min before`);
+  if (c.after === "since") parts.push(`${c.afterMinutes} min after`);
+  else if (c.after === "until") parts.push("Until end");
+  if (!c.before && c.after === "off") parts.push("No countdown");
   return parts.join(" · ");
 }
 
@@ -1036,11 +1211,11 @@ function toggleSettingGroup(id) {
   }
 }
 
-function findButton(root, predicate) {
+function findControl(root, predicate) {
   for (const child of root?.children || []) {
     if (typeof child !== "object") continue;
-    if (child.tagName === "BUTTON" && predicate(child)) return child;
-    const found = findButton(child, predicate);
+    if ((child.tagName === "BUTTON" || child.tagName === "INPUT") && predicate(child)) return child;
+    const found = findControl(child, predicate);
     if (found) return found;
   }
 }
@@ -1106,7 +1281,64 @@ function renderSettings(focusKey = null) {
         state.showWeekNumbers, toggleWeekNumbers, "nested") : null,
   ]));
 
-  // 3. Window & docking (mini-monitor placement diagrams + contextual behavior)
+  // 3. Clock & countdown (everything past the switch only while the clock is on)
+  const c = state.clock;
+  const segRow = (key, label, hint, options, value, set, extraCls = "") =>
+    h("div", { class: "exp-row" + (extraCls ? " " + extraCls : "") },
+      hint ? h("span", { class: "exp-row-text" }, h("span", null, label), h("span", { class: "exp-hint" }, hint))
+        : h("span", null, label),
+      h("div", { class: "seg-bar clock-seg", role: "group", "aria-label": label },
+        options.map(([val, text]) => h("button", { type: "button", "data-setting": `${key}-${val}`,
+          "aria-pressed": String(value === val), onclick: () => set(val) }, text))));
+  const numberInput = (key, label) => h("input", { class: "num-input", type: "number", inputmode: "numeric",
+    min: String(CLOCK_LIMITS[key][0]), max: String(CLOCK_LIMITS[key][1]), step: "1", value: String(c[key]),
+    "data-setting": `clock-${key}`, "aria-label": label,
+    onchange: (e) => setClock({ [key]: Number(e.target.value) }, e.target) });
+  const numberRow = (key, label, hint, extraCls = "") =>
+    h("label", { class: "exp-row" + (extraCls ? " " + extraCls : "") },
+      h("span", { class: "exp-row-text" }, h("span", null, label), h("span", { class: "exp-hint" }, hint)),
+      h("span", { class: "exp-ctl" }, numberInput(key, label), h("span", { class: "exp-hint" }, "min")));
+  const stageRows = (stage, label, hint) => [
+    h("div", { class: "exp-row" },
+      h("span", { class: "exp-row-text" }, h("span", null, label), h("span", { class: "exp-hint" }, hint)),
+      h("span", { class: "exp-ctl" },
+        stage === "normal" ? null : [numberInput(`${stage}At`, `${label} from, minutes`), h("span", { class: "exp-hint" }, "min")],
+        h("input", { class: "color-input", type: "color", value: c[`${stage}Color`], "data-setting": `clock-${stage}Color`,
+          "aria-label": `${label} color`, onchange: (e) => setClock({ [`${stage}Color`]: e.target.value }, e.target) }))),
+    switchRow(`clock-${stage}Flash`, "Flash", null, c[`${stage}Flash`], () => toggleClock(`${stage}Flash`), "nested"),
+  ];
+  const includeHints = { accepted: "Accepted only", organizer: "Accepted and ones you organize",
+    tentative: "Also tentative and unanswered" };
+  const afterHints = { off: "Back to the clock at the start", since: "Minutes since the start", until: "Minutes left to the end" };
+
+  stack.append(exp("clock", "clock", "Clock", clockSummary(), [
+    switchRow("clock-on", "Show clock", "Counts down to your next meeting", c.on, () => toggleClock("on")),
+    c.on ? [
+      segRow("clock-hours", "Time format", null, [["system", "Auto"], ["12", "12h"], ["24", "24h"]], c.hours,
+        (v) => setClock({ hours: v }), "nested"),
+      switchRow("clock-seconds", "Show seconds", null, c.seconds, () => toggleClock("seconds"), "nested"),
+      segRow("clock-size", "Size", null, [["compact", "Compact"], ["large", "Large"]], c.size,
+        (v) => setClock({ size: v }), "nested"),
+      h("div", { class: "exp-block compact-bottom" }, h("span", { class: "exp-block-label" }, "Meeting countdown")),
+      segRow("clock-include", "Meetings", includeHints[c.include],
+        [["accepted", "Accepted"], ["organizer", "+ Mine"], ["tentative", "+ Tentative"]], c.include,
+        (v) => setClock({ include: v }), "after-label"),
+      numberRow("before", "Before the start", "0 turns it off"),
+      segRow("clock-after", "Once started", afterHints[c.after],
+        [["off", "Off"], ["since", "Since start"], ["until", "Until end"]], c.after, (v) => setClock({ after: v })),
+      c.after === "since" ? numberRow("afterMinutes", "Keep counting for", "Then back to the clock", "nested") : null,
+      switchRow("clock-countdownSeconds", "Always show seconds", "Otherwise only in the last minute",
+        c.countdownSeconds, () => toggleClock("countdownSeconds")),
+      h("div", { class: "exp-block compact-bottom" }, h("span", { class: "exp-block-label" }, "Colors & flashing")),
+      stageRows("normal", "Plenty of time", "Before the other stages"),
+      stageRows("soon", "Soon", `From ${c.soonAt} min to go`),
+      stageRows("now", "Now", c.after === "since" ? `From ${c.nowAt} min to go, and once started` : `From ${c.nowAt} min to go`),
+      h("button", { class: "exp-row interactive", type: "button", "data-setting": "clock-reset", onclick: resetClockStages },
+        h("span", null, "Reset colors & flashing")),
+    ] : null,
+  ]));
+
+  // 4. Window & docking (mini-monitor placement diagrams + contextual behavior)
   const dockCard = (val, label, cls) => h("button", {
     class: "dock-diag-btn", type: "button", "data-setting": `dock-${cls}`,
     "aria-pressed": String(state.dock.side === val), onclick: () => setDock(val),
@@ -1134,7 +1366,7 @@ function renderSettings(focusKey = null) {
         ],
   ]));
 
-  // 4. App & appearance (opener radio rows + visual theme swatches)
+  // 5. App & appearance (opener radio rows + visual theme swatches)
   const currentOpener = eventOpener();
   const openers = [
     ["web", "Outlook Web", "Opens in your default browser"],
@@ -1195,11 +1427,11 @@ function renderSettings(focusKey = null) {
     stack);
 
   if (focusedCalId) {
-    (findButton(el, (b) => b.getAttribute?.("data-cal-id") === focusedCalId)
-      || findButton(el, (b) => b.getAttribute?.("data-setting") === "exp-calendars")
-      || findButton(el, (b) => b.getAttribute?.("data-setting") === "back"))?.focus();
+    (findControl(el, (b) => b.getAttribute?.("data-cal-id") === focusedCalId)
+      || findControl(el, (b) => b.getAttribute?.("data-setting") === "exp-calendars")
+      || findControl(el, (b) => b.getAttribute?.("data-setting") === "back"))?.focus();
   } else if (focused) {
-    findButton(el, (b) => b.getAttribute?.("data-setting") === focused)?.focus();
+    findControl(el, (b) => b.getAttribute?.("data-setting") === focused)?.focus();
   }
 }
 
@@ -1490,6 +1722,14 @@ setInterval(() => {
   if (delayed || (!state.loading && now - state.loadedAt >= FRESH_FOR)) ensure(true, true);
   else render();
 }, 60000);
+
+// The clock alone ticks every second; Up Next follows it only when a countdown starts or ends.
+setInterval(() => {
+  if (!state.clock.on) return;
+  const wasCounting = state.clockKey !== "clock";
+  renderClock();
+  if (wasCounting !== (state.clockKey !== "clock")) renderUpNext();
+}, 1000);
 
 render(true);
 send({ type: "getTeamsAvailable" });
